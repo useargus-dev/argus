@@ -4,12 +4,12 @@
 
 ## Prerequisites
 
-1. **Argus desktop** installed, signed in, and IPC server active (`~/.argus/argus.sock` on Linux/macOS, `\\.\pipe\argus` on Windows).
+1. **Argus desktop** installed, signed in, and IPC server active (`~/.argus/argus.sock` on Linux/macOS, or `ARGUS_DATA_DIR/argus.sock` when overridden; Windows named pipe `\\.\pipe\argus-{sessionId}`, with legacy fallback `\\.\pipe\argus` if the session id is unavailable).
 2. **Bucket proxy enabled** in the Argus app for full capture mode (not required for `--no-proxy` secrets-only).
 3. **Platform privileges** (requested automatically at redirector start — no admin shell required):
    - **Linux:** `sudo` for eBPF load (kernel ≥ 6.8, native Linux — not WSL2). You may be prompted once per sudo timeout.
    - **Windows:** UAC prompt for `argus-redirector-windows.exe` (WinDivert). The CLI itself stays unprivileged.
-   - **macOS:** Network Extension (M4 — not yet available). Use `--no-proxy` for secrets-only.
+   - **macOS:** On first capture, approve **Argus Redirector** under System Settings → General → Login Items & Extensions → Network Extensions. The CLI installs `/Applications/Argus Redirector.app` from the bundled tar (no sudo).
 
 ## Basic usage
 
@@ -62,6 +62,10 @@ The CLI receives a per-session `relay_secret` from `sandbox_create` and installs
 
 On Linux, eBPF records the connecting process in a `FLOW_PID` map at `connect4` time. The redirector looks up the IPv4 5-tuple when reading TUN packets and attaches `tunnel_info.pid` to relay frames so the transparent gate can authorize traffic.
 
+## macOS PID path
+
+The App Proxy System Extension resolves the process from each flow’s audit token, matches the intercept PID list, and attaches `tunnel_info.pid` on the Unix-socket handshake to Argus — same transparent gate and relay HMAC as Linux/Windows.
+
 ## List active sessions
 
 ```bash
@@ -72,10 +76,11 @@ Requires a signed-in desktop app with an active CLI grant (same as other IPC com
 
 ## Limitations
 
-See [sandbox_temp_plan.md §17](../sandbox_temp_plan.md) — certificate pinning, gRPC, WSL2, Docker bridge networks, QUIC, etc.
+See [docs/archive/sandbox_temp_plan.md §17](./archive/sandbox_temp_plan.md) — certificate pinning, gRPC, WSL2, Docker bridge networks, QUIC, etc.
 
 ## Related
 
 - [dev-sandbox.md](./dev-sandbox.md) — local dev workflow (Tauri + CLI)
 - [install-sidecars.md](./install-sidecars.md) — bundled vs standalone install
+- [packaging/macos/README.md](../packaging/macos/README.md) — Apple Developer / Network Extension signing
 - Library mode (SDK wiring) remains supported via `load_env()` / py-argus / node-argus

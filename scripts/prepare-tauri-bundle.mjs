@@ -2,6 +2,9 @@
 /**
  * Sync platform-specific sidecar paths in tauri.conf.json bundle.resources.
  *
+ * Committed conf keeps `"resources": {}` so cargo/tauri check works on any OS.
+ * This script fills platform resources before `tauri build` / `tauri dev`.
+ *
  * Tauri validates resource paths literally; on Windows binaries are *.exe.
  *
  * Usage:
@@ -63,6 +66,21 @@ function addReleaseBinary(baseName, dest, { required = false } = {}) {
   return false;
 }
 
+function addFile(srcRel, dest, { required = false } = {}) {
+  const abs = path.join(root, srcRel.replace(/^\.\.\//, ""));
+  if (fs.existsSync(abs)) {
+    resources[srcRel] = dest;
+    return true;
+  }
+  const msg = `prepare-tauri-bundle: missing ${srcRel}`;
+  if (required) {
+    console.error(msg);
+    process.exit(1);
+  }
+  console.warn(`${msg}; skipping`);
+  return false;
+}
+
 addReleaseBinary("argus-cli", sidecarDest("argus-cli"), {
   required: !allowMissing,
 });
@@ -93,6 +111,27 @@ if (!devMode) {
         );
         process.exit(1);
       }
+    }
+  }
+
+  if (platform === "macos") {
+    // Prefer staged release layout, then crates/redirectors/macos/dist
+    const candidates = [
+      "../target/release/lib/argus/Argus Redirector.app.tar",
+      "../crates/redirectors/macos/dist/Argus Redirector.app.tar",
+    ];
+    let added = false;
+    for (const srcRel of candidates) {
+      if (addFile(srcRel, "lib/argus/Argus Redirector.app.tar", { required: false })) {
+        added = true;
+        break;
+      }
+    }
+    if (!added) {
+      console.error(
+        "prepare-tauri-bundle: missing Argus Redirector.app.tar (run scripts/build-macos-redirector.sh)",
+      );
+      process.exit(1);
     }
   }
 }

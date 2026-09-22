@@ -27,12 +27,7 @@ use crate::error::{AppError, AppResult};
 pub type DbPool = Mutex<Connection>;
 
 pub fn argus_dir() -> PathBuf {
-    if let Ok(override_dir) = std::env::var("ARGUS_DATA_DIR") {
-        return PathBuf::from(override_dir);
-    }
-    dirs::home_dir()
-        .unwrap_or_else(|| PathBuf::from("."))
-        .join(".argus")
+    argus_paths::argus_data_dir()
 }
 
 pub fn open_db(db_key: &[u8; 32]) -> AppResult<DbPool> {

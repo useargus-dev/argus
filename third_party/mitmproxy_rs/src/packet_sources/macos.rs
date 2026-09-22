@@ -15,6 +15,7 @@ use prost::Message;
 use prost::bytes::Bytes;
 use prost::bytes::BytesMut;
 
+use std::path::PathBuf;
 use std::process::Stdio;
 
 use std::time::Duration;
@@ -31,18 +32,35 @@ use tokio::task::JoinSet;
 use tokio::time::timeout;
 use tokio_util::codec::{Framed, LengthDelimitedCodec};
 
-pub struct MacosConf;
+/// Launch configuration for the macOS App Proxy redirector helper app.
+///
+/// Argus patch: `executable_path` is required (upstream hard-coded Mitmproxy's path).
+pub struct MacosConf {
+    /// Path to the redirector Mach-O, e.g.
+    /// `/Applications/Argus Redirector.app/Contents/MacOS/Argus Redirector`.
+    pub executable_path: PathBuf,
+}
 
-async fn start_redirector(listener_addr: String) -> Result<()> {
-    log::debug!("Starting redirector app...");
-    let redirector_process =
-        Command::new("/Applications/Mitmproxy Redirector.app/Contents/MacOS/Mitmproxy Redirector")
-            .arg(listener_addr)
-            .stdin(Stdio::piped())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::piped())
-            .spawn()
-            .context("Failed to launch macos-redirector app.")?;
+async fn start_redirector(executable_path: &PathBuf, listener_addr: String) -> Result<()> {
+    log::debug!("Starting redirector app at {}...", executable_path.display());
+    if !executable_path.is_file() {
+        bail!(
+            "macOS redirector not found at {}",
+            executable_path.display()
+        );
+    }
+    let redirector_process = Command::new(executable_path)
+        .arg(listener_addr)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .with_context(|| {
+            format!(
+                "Failed to launch macos-redirector at {}",
+                executable_path.display()
+            )
+        })?;
 
     let output = redirector_process.wait_with_output().await?;
     if !output.stdout.is_empty() {
@@ -81,11 +99,15 @@ impl PacketSourceConf for MacosConf {
         _transport_commands_rx: UnboundedReceiver<TransportCommand>,
         shutdown: shutdown::Receiver,
     ) -> Result<(Self::Task, Self::Data)> {
-        let listener_addr = format!("/tmp/mitmproxy-{}", std::process::id());
+        let (sock_dir, listener_addr) = create_control_socket()?;
         let listener = UnixListener::bind(&listener_addr)?;
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let _ = std::fs::set_permissions(&listener_addr, std::fs::Permissions::from_mode(0o600));
+        }
 
-        start_redirector(listener_addr).await?;
-
+        start_redirector(&self.executable_path, listener_addr.clone()).await?;
         log::debug!("Waiting for control channel...");
         // XXX: Saw some hangs here during development, not sure why.
         let control_channel = timeout(Duration::new(5, 0), listener.accept())
@@ -99,6 +121,7 @@ impl PacketSourceConf for MacosConf {
             MacOsTask {
                 control_channel,
                 listener,
+                _sock_dir: ControlSockDir(Some(sock_dir)),
                 connections: JoinSet::new(),
                 transport_events_tx,
                 conf_rx,
@@ -109,9 +132,48 @@ impl PacketSourceConf for MacosConf {
     }
 }
 
+/// Create `/tmp/argus-XXXXXXXX/` (0700) and return `(dir, control.sock path)`.
+fn create_control_socket() -> Result<(PathBuf, String)> {
+    use std::ffi::CStr;
+    use std::os::unix::fs::PermissionsExt;
+
+    let mut template = Vec::from(b"/tmp/argus-XXXXXXXX\0");
+    let dir = unsafe {
+        let ptr = libc::mkdtemp(template.as_mut_ptr() as *mut libc::c_char);
+        if ptr.is_null() {
+            bail!("mkdtemp(/tmp/argus-XXXXXXXX) failed");
+        }
+        CStr::from_ptr(ptr).to_string_lossy().into_owned()
+    };
+    let dir = PathBuf::from(dir);
+    std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o700))
+        .with_context(|| format!("chmod 0700 {}", dir.display()))?;
+    let sock = dir.join("control.sock");
+    let addr = sock
+        .to_str()
+        .context("control socket path not UTF-8")?
+        .to_string();
+    Ok((dir, addr))
+}
+
+/// Removes the control socket directory on drop (does not block moving other MacOsTask fields).
+struct ControlSockDir(Option<PathBuf>);
+
+impl Drop for ControlSockDir {
+    fn drop(&mut self) {
+        if let Some(dir) = self.0.take() {
+            let sock = dir.join("control.sock");
+            let _ = std::fs::remove_file(&sock);
+            let _ = std::fs::remove_dir(&dir);
+        }
+    }
+}
+
 pub struct MacOsTask {
     control_channel: UnixStream,
     listener: UnixListener,
+    /// Directory holding `control.sock`; removed on drop.
+    _sock_dir: ControlSockDir,
     connections: JoinSet<Result<()>>,
     transport_events_tx: Sender<TransportEvent>,
     conf_rx: UnboundedReceiver<InterceptConf>,

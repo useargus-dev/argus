@@ -107,9 +107,33 @@ jobs:
       - name: Install frontend dependencies
         run: pnpm install
 
+      - name: Build Argus Redirector (macOS System Extension)
+        if: matrix.platform == 'macos-latest'
+        env:
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+          APPLE_ID: ${{ secrets.APPLE_ID }}
+          APPLE_APP_PASSWORD: ${{ secrets.APPLE_PASSWORD }}
+          APPLE_CERTIFICATE: ${{ secrets.APPLE_CERTIFICATE }}
+          APPLE_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
+          APPLE_PROVISIONING_PROFILE_REDIRECTOR_APP: ${{ secrets.APPLE_PROVISIONING_PROFILE_REDIRECTOR_APP }}
+          APPLE_PROVISIONING_PROFILE_REDIRECTOR_EXT: ${{ secrets.APPLE_PROVISIONING_PROFILE_REDIRECTOR_EXT }}
+        run: |
+          cargo build --release -p argus-cli
+          bash scripts/build-macos-redirector.sh
+          test -f "crates/redirectors/macos/dist/Argus Redirector.app.tar"
+          test -f "target/release/lib/argus/Argus Redirector.app.tar"
+          bash scripts/package-sandbox-macos.sh
+
+      - name: Upload macOS sandbox asset
+        if: matrix.platform == 'macos-latest' && matrix.args == '--target aarch64-apple-darwin'
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          gh release upload "${{ inputs.tag }}" dist/argus-sandbox-macos-*.tar.gz --clobber
+
       - name: Prepare Tauri bundle (macOS)
         if: matrix.platform == 'macos-latest'
-        run: node scripts/prepare-tauri-bundle.mjs macos --allow-missing
+        run: node scripts/prepare-tauri-bundle.mjs macos
 
       - name: Build sidecars (Linux)
         if: matrix.platform == 'ubuntu-22.04'
@@ -127,7 +151,15 @@ jobs:
           done
           test -x target/release/argus-cli
           test -x target/release/argus-redirector-linux
+          bash scripts/package-sandbox-linux.sh
           node scripts/prepare-tauri-bundle.mjs linux
+
+      - name: Upload Linux sandbox asset
+        if: matrix.platform == 'ubuntu-22.04'
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          gh release upload "${{ inputs.tag }}" dist/argus-sandbox-linux-*.tar.gz --clobber
 
       - name: Build sidecars (Windows)
         if: matrix.platform == 'windows-latest'
@@ -138,7 +170,15 @@ jobs:
           ./scripts/fetch-windivert.ps1
           cargo build --release -p argus-cli -p argus-redirector-windows
           ./scripts/stage-windivert.ps1
+          bash scripts/package-sandbox-windows.sh
           node scripts/prepare-tauri-bundle.mjs windows
+
+      - name: Upload Windows sandbox asset
+        if: matrix.platform == 'windows-latest'
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          gh release upload "${{ inputs.tag }}" dist/argus-sandbox-windows-*.zip --clobber
 
       - name: Import Apple certificate
         if: matrix.platform == 'macos-latest'

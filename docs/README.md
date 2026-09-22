@@ -1,14 +1,17 @@
 # Argus documentation
 
-Public technical docs for the Argus desktop app (v0.2). Start with the [root README](../README.md) for install and license.
+Public technical docs for the Argus desktop app (v0.3). Start with the [root README](../README.md) for install and license.
 
 | Document                             | Purpose                                                                             |
 | ------------------------------------ | ----------------------------------------------------------------------------------- |
 | [architecture.md](./architecture.md) | System design: auth, vault, buckets, IPC, **Argus Proxy**, fingerprint, tray        |
 | [security.md](./security.md)         | Threat model, cryptography, hardening checklist, known limitations                    |
+| [paths.md](./paths.md)               | Install home vs `ARGUS_DATA_DIR` runtime data layout                                 |
 | [build-deps.md](./build-deps.md)     | SQLCipher / OpenSSL setup (Windows, macOS, Linux)                                   |
 | [design.md](./design.md)             | UI screens, components, user flows                                                  |
-| [plan.md](./plan.md)                 | **Roadmap** — ordered milestones; not kept in sync with main                        |
+| [run-mode.md](./run-mode.md) | `argus run` OS-level capture (Linux / Windows / macOS) |
+| [dev-sandbox.md](./dev-sandbox.md) | Local Tauri + CLI + redirector development |
+| [install-sidecars.md](./install-sidecars.md) | Bundled CLI / redirector layout and troubleshooting |
 
 **Screenshots:** `docs/assets/screenshots/` — regenerate with `pnpm screenshots:capture` (see `docs/assets/screenshots/README.md`).
 

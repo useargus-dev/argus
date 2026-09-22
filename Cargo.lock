@@ -193,6 +193,9 @@ dependencies = [
  "aes-gcm",
  "anyhow",
  "argon2",
+ "argus-paths",
+ "argus-process",
+ "argus-protocol",
  "base64 0.22.1",
  "bytes",
  "chrono",
@@ -208,7 +211,6 @@ dependencies = [
  "keyring",
  "libc",
  "nix 0.29.0",
- "protocol",
  "rand 0.8.6",
  "rcgen",
  "rusqlite",
@@ -243,6 +245,9 @@ name = "argus-cli"
 version = "0.3.0"
 dependencies = [
  "anyhow",
+ "argus-paths",
+ "argus-process",
+ "argus-protocol",
  "base64 0.22.1",
  "clap",
  "dotenvy",
@@ -252,11 +257,42 @@ dependencies = [
  "libc",
  "log",
  "nix 0.29.0",
- "process-tree",
- "protocol",
  "serde",
  "serde_json",
  "tokio",
+ "windows-sys 0.59.0",
+]
+
+[[package]]
+name = "argus-paths"
+version = "0.3.0"
+dependencies = [
+ "anyhow",
+ "dirs",
+ "libc",
+ "log",
+ "windows-sys 0.59.0",
+]
+
+[[package]]
+name = "argus-process"
+version = "0.3.0"
+dependencies = [
+ "libc",
+ "thiserror 2.0.18",
+ "windows-sys 0.59.0",
+]
+
+[[package]]
+name = "argus-protocol"
+version = "0.3.0"
+dependencies = [
+ "argus-paths",
+ "hmac 0.12.1",
+ "serde",
+ "serde_json",
+ "sha2 0.10.9",
+ "subtle",
  "windows-sys 0.59.0",
 ]
 
@@ -284,13 +320,13 @@ name = "argus-redirector-windows"
 version = "0.3.0"
 dependencies = [
  "anyhow",
+ "argus-protocol",
  "env_logger",
  "internet-packet",
  "log",
  "lru_time_cache",
  "mitmproxy",
  "prost 0.14.4",
- "protocol",
  "tokio",
  "windivert",
  "winres",
@@ -3128,11 +3164,12 @@ name = "intercept"
 version = "0.3.0"
 dependencies = [
  "anyhow",
+ "argus-paths",
+ "argus-protocol",
  "base64 0.22.1",
  "log",
  "mitmproxy",
  "nix 0.29.0",
- "protocol",
  "tokio",
  "windows-sys 0.59.0",
 ]
@@ -3179,9 +3216,9 @@ checksum = "8e537132deb99c0eb4b752f0346b6a836200eaaa3516dd7e5514b63930a09e5d"
 name = "ipc-client"
 version = "0.3.0"
 dependencies = [
- "dirs",
+ "argus-paths",
+ "argus-protocol",
  "libc",
- "protocol",
  "serde",
  "serde_json",
  "thiserror 2.0.18",
@@ -4819,15 +4856,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "process-tree"
-version = "0.3.0"
-dependencies = [
- "libc",
- "thiserror 2.0.18",
- "windows-sys 0.59.0",
-]
-
-[[package]]
 name = "prost"
 version = "0.13.5"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -4880,18 +4908,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "52c2c1bf36ddb1a1c396b3601a3cec27c2462e45f07c386894ec3ccf5332bd16"
 dependencies = [
  "prost 0.13.5",
-]
-
-[[package]]
-name = "protocol"
-version = "0.3.0"
-dependencies = [
- "hmac 0.12.1",
- "serde",
- "serde_json",
- "sha2 0.10.9",
- "subtle",
- "windows-sys 0.59.0",
 ]
 
 [[package]]

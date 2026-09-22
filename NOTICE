@@ -1,0 +1,30 @@
+# Third-party notices
+
+Argus (this repository) is licensed under **AGPL-3.0-or-later**. See [LICENSE](LICENSE).
+
+This product includes software developed by third parties. Notable components:
+
+## mitmproxy_rs
+
+Vendored under `third_party/mitmproxy_rs/`.
+
+- Copyright the mitmproxy project contributors
+- License: **MIT** (see `third_party/mitmproxy_rs/LICENSE`)
+
+Argus patches this tree for macOS redirector path injection and control-socket hardening; upstream license terms still apply.
+
+## WinDivert
+
+Used by the Windows redirector (`argus-redirector-windows`).
+
+- Copyright Basil, et al. / reqrypt.org
+- License: **LGPL-3.0 / GPL-2.0 dual** (see WinDivert distribution notices)
+- Source and binaries are fetched/staged via `scripts/fetch-windivert.ps1` / `scripts/stage-windivert.ps1`
+
+## Other Rust crates
+
+Argus depends on numerous crates from crates.io (Tokio, Tauri, rusqlite/SQLCipher, nix, libc, clap, serde, and others). Each carries its own license (typically MIT, Apache-2.0, or BSD). Consult `Cargo.lock` and the corresponding crate documentation for the full set.
+
+## SQLCipher / OpenSSL
+
+Database encryption uses SQLCipher via `rusqlite` with `bundled-sqlcipher-vendored-openssl`. SQLCipher and the bundled OpenSSL are subject to their respective upstream licenses (BSD-style / OpenSSL).

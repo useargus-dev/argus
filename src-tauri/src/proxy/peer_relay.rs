@@ -2,9 +2,14 @@
 //!
 //! The intercept relay in `argus-cli` opens TCP to `127.0.0.1:{proxy_port}`; the OS
 //! redirector forwards captured packets over IPC and does not connect to the proxy directly.
+//! Redirector basenames remain allowlisted as defense-in-depth if a future path connects.
 
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
+use argus_paths::{
+    argus_home, install_home_for_peer_exe, is_allowed_standalone_peer_home, path_is_under,
+    peer_exe_is_trusted_file, redirector_dir, validate_argus_home,
+};
 use sysinfo::{Pid, ProcessesToUpdate, System};
 
 pub fn is_trusted_relay_peer(pid: u32) -> bool {
@@ -44,10 +49,7 @@ fn evaluate_relay_exe_trust(exe_path: &str) -> (bool, String) {
         if is_known_relay_exe_name(file_name) {
             return (
                 true,
-                format!(
-                    "relay exe trusted (dev build): {}",
-                    path.display()
-                ),
+                format!("relay exe trusted (dev build): {}", path.display()),
             );
         }
         return (
@@ -74,21 +76,42 @@ fn evaluate_relay_exe_trust(exe_path: &str) -> (bool, String) {
         Some("argus-redirector-linux") | Some("argus-redirector-windows.exe")
     );
 
-    let home = argus_home();
-    let base = if is_redirector {
-        redirector_dir(&home)
+    let desktop_home = argus_home();
+    let desktop_base = if is_redirector {
+        redirector_dir()
     } else {
-        home.clone()
+        desktop_home.clone()
     };
-    if is_path_under(&base, path) {
+    if path_is_under(&desktop_base, path) {
         return (
             true,
             format!(
                 "relay exe trusted under {}: {}",
-                base.display(),
+                desktop_base.display(),
                 path.display()
             ),
         );
+    }
+
+    // Standalone CLI install under the user profile (e.g. ~/.local or %LOCALAPPDATA%\Argus).
+    // Redirectors are not trusted from arbitrary prefixes — only desktop redirector_dir above.
+    if !is_redirector {
+        if let Some(peer_home) = install_home_for_peer_exe(path) {
+            if validate_argus_home(&peer_home).is_ok()
+                && is_allowed_standalone_peer_home(&peer_home)
+                && path_is_under(&peer_home, path)
+                && peer_exe_is_trusted_file(path)
+            {
+                return (
+                    true,
+                    format!(
+                        "relay exe trusted under peer install layout {}: {}",
+                        peer_home.display(),
+                        path.display()
+                    ),
+                );
+            }
+        }
     }
 
     (
@@ -96,8 +119,8 @@ fn evaluate_relay_exe_trust(exe_path: &str) -> (bool, String) {
         format!(
             "relay exe outside install tree: exe={} expected_under={} (ARGUS_HOME={})",
             path.display(),
-            base.display(),
-            home.display()
+            desktop_base.display(),
+            desktop_home.display()
         ),
     )
 }
@@ -112,190 +135,117 @@ fn relay_exe_basename(exe_path: &str) -> Option<&str> {
 fn is_known_relay_exe_name(file_name: Option<&str>) -> bool {
     matches!(
         file_name,
-        Some("argus-cli")
+        Some("argus")
+            | Some("argus-cli")
             | Some("argus-cli.exe")
             | Some("argus.exe")
+            // Defense-in-depth: redirectors do not open the proxy TCP today.
             | Some("argus-redirector-linux")
             | Some("argus-redirector-windows.exe")
     )
 }
 
+/// Dev builds: parent dir must be `debug` or `release`, grandparent must be `target`.
 fn is_dev_build_path(path: &Path) -> bool {
-    let s = path.to_string_lossy().replace('\\', "/");
-    s.contains("target/debug") || s.contains("target/release")
-}
-
-fn is_path_under(base: &Path, candidate: &Path) -> bool {
-    #[cfg(windows)]
-    {
-        is_windows_path_under(
-            &base.to_string_lossy(),
-            &candidate.to_string_lossy(),
-        )
-    }
-    #[cfg(not(windows))]
-    {
-        candidate.starts_with(base)
-    }
-}
-
-#[cfg(any(windows, test))]
-fn is_windows_path_under(base: &str, candidate: &str) -> bool {
-    let base = base.replace('/', "\\").to_lowercase();
-    let candidate = candidate.replace('/', "\\").to_lowercase();
-    let base = base.trim_end_matches('\\');
-    candidate == base || candidate.starts_with(&format!("{base}\\"))
-}
-
-fn argus_home() -> PathBuf {
-    if let Ok(home) = std::env::var("ARGUS_HOME") {
-        return PathBuf::from(home);
-    }
-    #[cfg(windows)]
-    {
-        if let Ok(path) = read_install_path_registry() {
-            return path;
-        }
-        if let Ok(exe) = std::env::current_exe() {
-            if let Some(home) = install_dir_from_exe(&exe) {
-                return home;
-            }
-        }
-        if let Ok(local) = std::env::var("LOCALAPPDATA") {
-            return PathBuf::from(local).join("argus");
-        }
-        return PathBuf::from(r"C:\Program Files\argus");
-    }
-    #[cfg(unix)]
-    {
-        for candidate in ["/usr/lib/argus", "/opt/Argus"] {
-            let path = PathBuf::from(candidate);
-            if path.join("lib").join("argus").exists() {
-                return path;
-            }
-        }
-        PathBuf::from("/usr/lib/argus")
-    }
-}
-
-#[cfg(windows)]
-fn install_dir_from_exe(exe: &Path) -> Option<PathBuf> {
-    let parent = exe.parent()?;
-    if parent.file_name().and_then(|n| n.to_str()) == Some("bin") {
-        return parent.parent().map(PathBuf::from);
-    }
-    Some(parent.to_path_buf())
-}
-
-#[cfg(windows)]
-fn read_install_path_registry() -> Result<PathBuf, ()> {
-    use windows_sys::Win32::System::Registry::{HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE};
-
-    read_install_path_from_hive(HKEY_LOCAL_MACHINE)
-        .or_else(|_| read_install_path_from_hive(HKEY_CURRENT_USER))
-}
-
-#[cfg(windows)]
-fn read_install_path_from_hive(
-    hive: windows_sys::Win32::System::Registry::HKEY,
-) -> Result<PathBuf, ()> {
-    use std::os::windows::ffi::OsStringExt;
-    use windows_sys::Win32::System::Registry::{
-        RegCloseKey, RegOpenKeyExW, RegQueryValueExW, HKEY, KEY_READ, REG_SZ,
+    // Normalize Windows separators so string paths round-trip in unix unit tests.
+    let normalized = path.to_string_lossy().replace('\\', "/");
+    let path = Path::new(&normalized);
+    let parent = match path.parent() {
+        Some(p) => p,
+        None => return false,
     };
-
-    let subkey: Vec<u16> = "Software\\Argus\0".encode_utf16().collect();
-    let value_name: Vec<u16> = "InstallPath\0".encode_utf16().collect();
-    unsafe {
-        let mut key: HKEY = std::ptr::null_mut();
-        if RegOpenKeyExW(hive, subkey.as_ptr(), 0, KEY_READ, &mut key) != 0 {
-            return Err(());
-        }
-        let mut kind = 0u32;
-        let mut size = 0u32;
-        if RegQueryValueExW(
-            key,
-            value_name.as_ptr(),
-            std::ptr::null_mut(),
-            &mut kind,
-            std::ptr::null_mut(),
-            &mut size,
-        ) != 0
-            || kind != REG_SZ
-        {
-            RegCloseKey(key);
-            return Err(());
-        }
-        let mut buf = vec![0u16; (size as usize).max(2) / 2];
-        if RegQueryValueExW(
-            key,
-            value_name.as_ptr(),
-            std::ptr::null_mut(),
-            &mut kind,
-            buf.as_mut_ptr() as *mut u8,
-            &mut size,
-        ) != 0
-        {
-            RegCloseKey(key);
-            return Err(());
-        }
-        RegCloseKey(key);
-        let len = buf.iter().position(|&c| c == 0).unwrap_or(buf.len());
-        Ok(PathBuf::from(std::ffi::OsString::from_wide(&buf[..len])))
+    let profile = match parent.file_name().and_then(|n| n.to_str()) {
+        Some(n) => n,
+        None => return false,
+    };
+    if profile != "debug" && profile != "release" {
+        return false;
     }
-}
-
-fn redirector_dir(home: &Path) -> PathBuf {
-    home.join("lib").join("argus")
+    let grand = match parent.parent() {
+        Some(p) => p,
+        None => return false,
+    };
+    grand
+        .file_name()
+        .and_then(|n| n.to_str())
+        .is_some_and(|n| n.eq_ignore_ascii_case("target"))
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use argus_paths::path_is_under_windows_style;
+    use std::path::PathBuf;
     use std::sync::Mutex;
 
     static ARGUS_HOME_TEST_LOCK: Mutex<()> = Mutex::new(());
 
+    /// Test install home: under the crate `target/` tree (writable in CI/sandbox, and
+    /// typically under `$HOME` so standalone peer-home allowlisting works).
+    fn test_install_home(label: &str) -> PathBuf {
+        PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("target")
+            .join("argus-test-homes")
+            .join(format!("{label}-{}", std::process::id()))
+    }
+
     fn with_argus_home<F: FnOnce()>(home: &Path, f: F) {
         let _guard = ARGUS_HOME_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let _ = std::fs::create_dir_all(home);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            if let Ok(meta) = std::fs::metadata(home) {
+                let mut perms = meta.permissions();
+                perms.set_mode(0o700);
+                let _ = std::fs::set_permissions(home, perms);
+            }
+        }
+        // Force env home so layout/registry cannot win over the test temp tree.
+        std::env::set_var("ARGUS_FORCE_HOME", "1");
         std::env::set_var("ARGUS_HOME", home.as_os_str());
         f();
         std::env::remove_var("ARGUS_HOME");
+        std::env::remove_var("ARGUS_FORCE_HOME");
     }
 
     #[test]
     fn accepts_install_paths() {
-        let home = std::env::temp_dir().join("argus-trust-test");
-        let cli = home.join("lib").join("argus").join("argus-cli.exe");
-        let redirector = home
-            .join("lib")
-            .join("argus")
-            .join("argus-redirector-windows.exe");
+        let home = test_install_home("trust-test");
+        let lib = home.join("lib").join("argus");
+        let _ = std::fs::create_dir_all(&lib);
+        let cli = lib.join("argus-cli.exe");
+        let redirector = lib.join("argus-redirector-windows.exe");
         with_argus_home(&home, || {
             assert!(is_trusted_relay_exe_path(cli.to_string_lossy().as_ref()));
             assert!(is_trusted_relay_exe_path(
                 redirector.to_string_lossy().as_ref()
             ));
         });
+        let _ = std::fs::remove_dir_all(&home);
     }
 
+    #[cfg(windows)]
     #[test]
     fn accepts_program_files_argus_casing() {
-        let home = PathBuf::from(r"C:\Program Files\argus");
+        let home = test_install_home("pf-trust");
+        let _ = std::fs::create_dir_all(home.join("bin"));
+        let _ = std::fs::create_dir_all(home.join("lib").join("argus"));
         let cli = home.join("bin").join("argus.exe");
         with_argus_home(&home, || {
             let (ok, detail) = evaluate_relay_exe_trust(&cli.to_string_lossy());
             assert!(ok, "{detail}");
         });
+        let _ = std::fs::remove_dir_all(&home);
     }
 
     #[test]
     fn accepts_install_path_case_insensitive() {
-        assert!(is_windows_path_under(
+        assert!(path_is_under_windows_style(
             r"C:\Program Files\Argus",
             r"c:\program files\argus\bin\argus.exe",
         ));
-        assert!(!is_windows_path_under(
+        assert!(!path_is_under_windows_style(
             r"C:\Program Files\Argus",
             r"C:\Program Files\Argus-Evil\argus.exe",
         ));
@@ -306,6 +256,144 @@ mod tests {
         assert!(is_trusted_relay_exe_path(
             r"E:\Projects\argus-project\argus\target\debug\argus-cli.exe"
         ));
+        assert!(is_trusted_relay_exe_path(
+            "/Users/dev/argus/target/release/argus-cli"
+        ));
+        // Nested fake path must not match (parent is not debug/release under target).
+        assert!(!is_dev_build_path(Path::new(
+            "/tmp/evil/target/debug/nested/argus-cli"
+        )));
+    }
+
+    #[test]
+    fn accepts_standalone_prefix_layout_outside_desktop_home() {
+        // Must be under the user profile (sandbox can write under the repo; repo is under $HOME).
+        let desktop = test_install_home("desktop-home");
+        let standalone = test_install_home("standalone-prefix");
+        // Ensure these are allowed standalone homes when under $HOME; otherwise skip.
+        if !is_allowed_standalone_peer_home(&standalone) {
+            let _ = std::fs::remove_dir_all(&desktop);
+            let _ = std::fs::remove_dir_all(&standalone);
+            return;
+        }
+        let lib = standalone.join("lib").join("argus");
+        let bin = standalone.join("bin");
+        let _ = std::fs::create_dir_all(&lib);
+        let _ = std::fs::create_dir_all(&bin);
+        let _ = std::fs::create_dir_all(&desktop);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            for dir in [&desktop, &standalone] {
+                if let Ok(meta) = std::fs::metadata(dir) {
+                    let mut perms = meta.permissions();
+                    perms.set_mode(0o700);
+                    let _ = std::fs::set_permissions(dir, perms);
+                }
+            }
+        }
+        let cli = lib.join("argus-cli");
+        let path_bin = bin.join("argus");
+        std::fs::write(&cli, b"x").expect("write cli");
+        std::fs::write(&path_bin, b"x").expect("write bin");
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            for f in [&cli, &path_bin] {
+                let mut perms = std::fs::metadata(f).unwrap().permissions();
+                perms.set_mode(0o700);
+                std::fs::set_permissions(f, perms).unwrap();
+            }
+        }
+        with_argus_home(&desktop, || {
+            let (ok_cli, d1) = evaluate_relay_exe_trust(&cli.to_string_lossy());
+            assert!(ok_cli, "{d1}");
+            let (ok_bin, d2) = evaluate_relay_exe_trust(&path_bin.to_string_lossy());
+            assert!(ok_bin, "{d2}");
+        });
+        let _ = std::fs::remove_dir_all(&desktop);
+        let _ = std::fs::remove_dir_all(&standalone);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn rejects_standalone_outside_user_home() {
+        let desktop = test_install_home("desktop-tmp");
+        let evil = std::env::temp_dir().join(format!("argus-evil-{}", std::process::id()));
+        let lib = evil.join("lib").join("argus");
+        let _ = std::fs::create_dir_all(&lib);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            for dir in [&desktop, &evil] {
+                if let Ok(meta) = std::fs::metadata(dir) {
+                    let mut perms = meta.permissions();
+                    perms.set_mode(0o700);
+                    let _ = std::fs::set_permissions(dir, perms);
+                }
+            }
+        }
+        let cli = lib.join("argus-cli");
+        std::fs::write(&cli, b"x").unwrap();
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let mut perms = std::fs::metadata(&cli).unwrap().permissions();
+            perms.set_mode(0o700);
+            std::fs::set_permissions(&cli, perms).unwrap();
+        }
+        with_argus_home(&desktop, || {
+            let (ok, detail) = evaluate_relay_exe_trust(&cli.to_string_lossy());
+            assert!(!ok, "temp plant should be rejected: {detail}");
+        });
+        let _ = std::fs::remove_dir_all(&desktop);
+        let _ = std::fs::remove_dir_all(&evil);
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn accepts_dmg_resources_lib_argus_cli() {
+        let home = test_install_home("dmg-trust");
+        let lib = home.join("lib").join("argus");
+        let _ = std::fs::create_dir_all(&lib);
+        let cli = lib.join("argus-cli");
+        with_argus_home(&home, || {
+            let (ok, detail) = evaluate_relay_exe_trust(&cli.to_string_lossy());
+            assert!(ok, "{detail}");
+        });
+        let _ = std::fs::remove_dir_all(&home);
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn dmg_style_argus_home_from_resources() {
+        let tmp = test_install_home("dmg-home");
+        let resources = tmp.join("Argus.app").join("Contents").join("Resources");
+        let lib = resources.join("lib").join("argus");
+        let _ = std::fs::create_dir_all(&lib);
+        with_argus_home(&resources, || {
+            assert_eq!(argus_home(), resources);
+            let cli = lib.join("argus-cli");
+            assert!(is_trusted_relay_exe_path(&cli.to_string_lossy()));
+        });
+        let _ = std::fs::remove_dir_all(&tmp);
+    }
+
+    #[test]
+    fn accepts_unix_bin_argus_under_home() {
+        let home = test_install_home("bin-trust");
+        let bin = home.join("bin");
+        let lib = home.join("lib").join("argus");
+        let _ = std::fs::create_dir_all(&bin);
+        let _ = std::fs::create_dir_all(&lib);
+        let path_bin = bin.join("argus");
+        let path_cli = lib.join("argus-cli");
+        with_argus_home(&home, || {
+            let (ok_bin, detail_bin) = evaluate_relay_exe_trust(&path_bin.to_string_lossy());
+            assert!(ok_bin, "{detail_bin}");
+            let (ok_cli, detail_cli) = evaluate_relay_exe_trust(&path_cli.to_string_lossy());
+            assert!(ok_cli, "{detail_cli}");
+        });
+        let _ = std::fs::remove_dir_all(&home);
     }
 
     #[test]
@@ -316,6 +404,7 @@ mod tests {
         assert!(!is_trusted_relay_exe_path(
             r"C:\Users\attacker\argus-cli.exe"
         ));
+        assert!(!is_trusted_relay_exe_path(r"C:\Users\attacker\bin\argus"));
         assert!(!is_trusted_relay_exe_path(r"C:\Windows\System32\node.exe"));
     }
 }

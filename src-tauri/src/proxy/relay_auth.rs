@@ -1,7 +1,7 @@
 //! Relay Tier 1 + Tier 2 verification for loopback transparent connections.
 
-use protocol::capture_log;
-use protocol::relay_frame;
+use argus_protocol::capture_log;
+use argus_protocol::relay_frame;
 
 use crate::infra::db::sandbox_sessions;
 use crate::proxy::peer_relay::{diagnose_relay_peer, is_trusted_relay_peer};

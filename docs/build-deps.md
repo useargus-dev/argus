@@ -1,8 +1,6 @@
 # Build dependencies (SQLCipher)
 
-Argus encrypts `~/.argus/argus.db` with **SQLCipher** via `rusqlite` and the **`bundled-sqlcipher`** feature. SQLCipher is compiled into the app; each platform still needs a **crypto library at link time** (OpenSSL or macOS Security).
-
-We intentionally **do not** use `bundled-sqlcipher-vendored-openssl` (that compiles OpenSSL from source and requires **Perl** on Windows).
+Argus encrypts `~/.argus/argus.db` with **SQLCipher** via `rusqlite` and the **`bundled-sqlcipher-vendored-openssl`** feature. SQLCipher and a vendored OpenSSL are compiled into the app so Windows CI and local builds do not require a system OpenSSL install.
 
 The same setup applies to **`cargo check`**, **`pnpm tauri dev`**, and **`pnpm tauri build`**.
 
@@ -11,37 +9,23 @@ The same setup applies to **`cargo check`**, **`pnpm tauri dev`**, and **`pnpm t
 ## Cargo.toml
 
 ```toml
-rusqlite = { version = "0.39", features = ["bundled-sqlcipher"] }
+rusqlite = { version = "0.39", features = ["bundled-sqlcipher-vendored-openssl"] }
 ```
+
+Do **not** switch back to plain `bundled-sqlcipher` on Windows CI without installing OpenSSL (vcpkg) — that combination is unsupported in this tree.
 
 ---
 
 ## Windows
 
-### One-time setup
-
-1. Install [vcpkg](https://vcpkg.io/en/getting-started.html).
-2. Install static OpenSSL (matches typical Tauri x64 MSVC builds):
-
-   ```powershell
-   vcpkg install openssl:x64-windows-static
-   ```
-
-3. Note the install path, e.g. `C:\vcpkg\installed\x64-windows-static`.
-
-### Every build session (PowerShell)
-
-Set before `cargo check`, `pnpm tauri dev`, or `pnpm tauri build`:
+Vendored OpenSSL is built from source on first compile. You may need **Perl** (Strawberry Perl or Git’s Perl) on `PATH` for that first build only.
 
 ```powershell
-$env:OPENSSL_DIR = "C:\vcpkg\installed\x64-windows-static"
-$env:OPENSSL_LIB_DIR = "$env:OPENSSL_DIR\lib"
-$env:OPENSSL_INCLUDE_DIR = "$env:OPENSSL_DIR\include"
+cd src-tauri
+cargo check
 ```
 
-Adjust `OPENSSL_DIR` if your vcpkg root differs.
-
-### After changing SQLCipher / OpenSSL deps
+After changing SQLCipher / OpenSSL-related features:
 
 ```powershell
 cd src-tauri
@@ -49,15 +33,14 @@ cargo clean
 cargo check
 ```
 
-Static OpenSSL is linked into the release `.exe`; **end users do not install OpenSSL**.
+End users do **not** install OpenSSL — it is linked into the release binary.
 
 ---
 
 ## macOS
 
-- Feature: `bundled-sqlcipher` only.
+- Feature: `bundled-sqlcipher-vendored-openssl` (same as other platforms).
 - Install **Xcode Command Line Tools**: `xcode-select --install`
-- No vcpkg or Homebrew OpenSSL required — the linker uses **Security Framework**.
 
 ```bash
 cd src-tauri && cargo check
@@ -67,7 +50,7 @@ cd src-tauri && cargo check
 
 ## Linux
 
-Install build tools and OpenSSL headers:
+Install build tools (and optionally system OpenSSL headers if you experiment with non-vendored builds):
 
 ```bash
 # Debian / Ubuntu
@@ -81,17 +64,17 @@ sudo dnf install gcc pkg-config openssl-devel
 cd src-tauri && cargo check
 ```
 
-Release packages may depend on the distro `libssl` at runtime (normal for `.deb` / AppImage).
+Release packages link the vendored crypto; end users typically do not need a matching `libssl` for Argus’s SQLCipher path.
 
 ---
 
-## CI (future)
+## CI
 
-| Runner | Steps |
+| Runner | Notes |
 |--------|--------|
-| `windows-latest` | vcpkg + `openssl:x64-windows-static` + set `OPENSSL_DIR` |
+| `windows-latest` | Vendored OpenSSL; ensure Perl available for first OpenSSL compile |
 | `macos-latest` | Xcode CLT |
-| `ubuntu-latest` | `libssl-dev` |
+| `ubuntu-latest` | `build-essential` / `pkg-config` |
 
 ---
 
@@ -99,8 +82,7 @@ Release packages may depend on the distro `libssl` at runtime (normal for `.deb`
 
 | Error | Fix |
 |-------|-----|
-| `Command 'perl' not found` | Remove `bundled-sqlcipher-vendored-openssl`; use `bundled-sqlcipher` + vcpkg on Windows |
-| `Could not find directory of OpenSSL installation` (Windows) | Set `OPENSSL_DIR` (and lib/include dirs) before building |
+| `Command 'perl' not found` (Windows, first vendored OpenSSL build) | Install Strawberry Perl or use Git Bash Perl on `PATH`, then rebuild |
 | Link errors after feature change | `cargo clean` then rebuild |
 
 ---

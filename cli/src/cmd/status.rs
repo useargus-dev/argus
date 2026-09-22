@@ -27,7 +27,9 @@ pub async fn run(args: StatusArgs) -> anyhow::Result<()> {
         println!("✓ Argus IPC reachable at {endpoint}");
         println!("  Ready for `argus run` (approve CLI access if prompted).");
         #[cfg(target_os = "macos")]
-        println!("  Note: network capture is not supported on macOS yet (use --no-proxy for secrets-only).");
+        println!(
+            "  Network capture uses Argus Redirector (System Extension). On first run, approve it under System Settings → General → Login Items & Extensions → Network Extensions."
+        );
     } else {
         println!("✗ Argus not reachable at {endpoint}");
         println!("  Start Argus, sign in, then retry.");

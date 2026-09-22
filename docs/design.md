@@ -1,12 +1,12 @@
 # Argus — UI & Application Design
 
 > Design system, screen specifications, and interaction patterns for the Argus desktop app.  
-> **Stack:** React 19 · TypeScript · Tailwind CSS v4 · Zustand · Lucide React · React Hook Form · **boneyard-js** (skeletons)  
+> **Stack:** React 19 · TypeScript · Tailwind CSS v4 · Zustand · Lucide React · React Hook Form  
 > **Layout:** Bento grid dashboard · custom UI component library (no generic component kit)
 
 > **Note:** Screens marked **(planned)** or shown only in wireframes are not implemented yet (e.g. client access popup, rich tray menu). See [README](../README.md) for the current UI.
 
-**Related:** [architecture.md](./architecture.md) · [plan.md](./plan.md) · [security.md](./security.md)
+**Related:** [architecture.md](./architecture.md) · [archive/plan.md](./archive/plan.md) · [security.md](./security.md)
 
 ---
 
@@ -25,10 +25,9 @@
 11. [Forms & Secret Type UX](#13-forms--secret-type-ux)
 12. [Security-Sensitive UI Patterns](#14-security-sensitive-ui-patterns)
 13. [Bento Layout System](#15-bento-layout-system)
-14. [Boneyard Skeletons](#16-boneyard-skeletons)
-15. [Responsive & Platform Notes](#17-responsive--platform-notes)
-16. [Accessibility](#18-accessibility)
-17. [Frontend File Map](#19-frontend-file-map)
+14. [Responsive & Platform Notes](#17-responsive--platform-notes)
+15. [Accessibility](#18-accessibility)
+16. [Frontend File Map](#19-frontend-file-map)
 
 ---
 
@@ -597,81 +596,6 @@ See architecture Appendix A. Each type gets a `TypeFields/X.tsx` sub-form.
 
 ---
 
-## 16. Boneyard Skeletons
-
-**Package:** `boneyard-js` (installed). Pixel-perfect skeletons extracted from real UI.
-
-### 16.1 Vite setup
-
-```ts
-// vite.config.ts
-import { boneyardPlugin } from 'boneyard-js/vite'
-
-export default defineConfig({
-  plugins: [react(), tailwindcss(), boneyardPlugin()],
-})
-```
-
-```ts
-// main.tsx — import once
-import './bones/registry'
-```
-
-```json
-// boneyard.config.json
-{
-  "breakpoints": [900, 1200],
-  "out": "./src/bones",
-  "wait": 800,
-  "color": "rgba(255,255,255,0.06)",
-  "animate": "shimmer"
-}
-```
-
-### 16.2 Skeleton names (register per page)
-
-| `name` | Page / component |
-|---|---|
-| `dashboard-vault-summary` | Dashboard vault tile |
-| `dashboard-buckets` | Dashboard buckets tile |
-| `dashboard-expiring` | Dashboard expiring tile |
-| `dashboard-approvals` | Dashboard approvals tile |
-| `dashboard-recent-activity` | Dashboard activity list |
-| `vault-list` | Vault secret list |
-| `vault-detail` | Vault detail panel |
-| `bucket-list` | Buckets grid |
-| `bucket-detail` | Bucket detail + mappings |
-| `settings-profile` | Settings profile card |
-
-### 16.3 Usage pattern
-
-```tsx
-import { Skeleton } from 'boneyard-js/react'
-
-function DashboardVaultSummary({ loading, data }) {
-  return (
-    <Skeleton name="dashboard-vault-summary" loading={loading} animate="shimmer">
-      <StatTile value={data.total} label="Secrets" />
-    </Skeleton>
-  )
-}
-```
-
-**Dev workflow:**
-
-```bash
-pnpm dev   # boneyardPlugin captures on HMR
-# Or: npx boneyard-js build --watch
-```
-
-**Rules:**
-
-- Wrap the **same DOM structure** as loaded content (use `fixture` prop in dev for empty states).
-- `loading={true}` while `invoke()` in flight; never skeleton secrets values.
-- Dark mode: pass `darkColor` matching `--color-surface-raised`.
-
----
-
 ## 17. Responsive & Platform Notes
 
 | Constraint | Approach |
@@ -700,15 +624,13 @@ pnpm dev   # boneyardPlugin captures on HMR
 
 ## 19. Frontend File Map
 
-Target structure (align with [plan.md](./plan.md) Milestone 2):
+Target structure (see [structure.md](./structure.md)):
 
 ```
 src/
 ├── app.tsx
 ├── main.tsx
 ├── styles/globals.css
-├── bones/                  # boneyard output (registry.ts, *.bones.json)
-├── boneyard.config.json
 ├── pages/
 │   ├── login.tsx
 │   ├── register.tsx
@@ -727,8 +649,11 @@ src/
 │   ├── auth.store.ts       # user profile: email, username, avatarUrl
 │   └── vault.store.ts
 ├── hooks/
-├── lib/tauri-bridge.ts
+│   └── …
+├── core/
+│   └── bridge.ts           # typed invoke wrappers
 └── types/
+    └── …
 ```
 
 ---

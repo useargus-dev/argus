@@ -25,7 +25,6 @@ where
     #[cfg(target_os = "macos")]
     {
         use std::os::raw::c_int;
-        use std::os::unix::io::AsRawFd;
 
         let fd = stream.as_raw_fd();
         const LOCAL_PEERPID: c_int = 0x002;
