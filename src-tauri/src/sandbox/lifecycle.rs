@@ -4,7 +4,9 @@ use rusqlite::Connection;
 
 use crate::error::AppResult;
 use crate::infra::db::sandbox_sessions;
-use crate::sandbox::cache::{invalidate_revoked_sessions, invalidate_sessions_for_bucket};
+use crate::sandbox::cache::{
+    clear_all, invalidate_revoked_sessions, invalidate_sessions_for_bucket,
+};
 use crate::sandbox::service::revoke_all_sessions_for_bucket;
 
 pub fn purge_revoked_sessions(revoked: &[(String, Vec<u32>)]) {
@@ -21,5 +23,15 @@ pub fn revoke_and_purge_bucket_sessions(conn: &Connection, bucket_id: &str) -> A
     let revoked = revoke_all_sessions_for_bucket(conn, bucket_id)?;
     purge_revoked_sessions(&revoked);
     invalidate_sessions_for_bucket(bucket_id);
+    Ok(())
+}
+
+/// Revoke all sandbox sessions and clear the in-memory PID/relay cache (sign-out).
+pub fn teardown_all_sandbox_state(conn: Option<&Connection>) -> AppResult<()> {
+    if let Some(conn) = conn {
+        let revoked = sandbox_sessions::revoke_all_active_sessions(conn)?;
+        purge_revoked_sessions(&revoked);
+    }
+    clear_all();
     Ok(())
 }

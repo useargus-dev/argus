@@ -8,7 +8,11 @@ use crate::util::session;
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ElevateVaultRequest {
+    /// Accepted for API compatibility; vault elevation no longer re-checks 2FA.
+    #[allow(dead_code)]
     pub totp_code: Option<String>,
+    /// Accepted for API compatibility; vault elevation no longer re-checks 2FA.
+    #[allow(dead_code)]
     pub use_biometric: Option<bool>,
 }
 

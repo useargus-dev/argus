@@ -21,7 +21,7 @@ use crate::proxy::server::{
     handle_mitm_request, with_db, BucketProxyContext, MitmAuditMeta,
 };
 use crate::proxy::tls_sni::sni_from_client_hello;
-use protocol::capture_log;
+use argus_protocol::capture_log;
 
 /// Transparent MITM path: authorized by active sandbox session + registered PID + boot ID.
 /// CONNECT proxy auth (see [`crate::proxy::auth`]) uses client grants instead.
@@ -309,7 +309,7 @@ mod tests {
     use crate::sandbox::cache::SessionCache;
     use crate::util::process_identity::process_boot_id;
     use chrono::Utc;
-    use protocol::test_fixtures::minimal_client_hello_with_sni;
+    use argus_protocol::test_fixtures::minimal_client_hello_with_sni;
     use rusqlite::{params, Connection};
     use uuid::Uuid;
 

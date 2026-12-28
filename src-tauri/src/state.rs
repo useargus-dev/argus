@@ -21,14 +21,6 @@ pub struct RegisterDraft {
     pub biometric_enrolled: bool,
 }
 
-#[derive(Clone, Copy, PartialEq, Eq, Debug, serde::Serialize, serde::Deserialize)]
-#[serde(rename_all = "SCREAMING_SNAKE_CASE")]
-pub enum AuthScope {
-    App,
-    Vault,
-    Buckets,
-}
-
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ScopeStatus {

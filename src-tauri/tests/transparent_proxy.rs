@@ -7,7 +7,7 @@ use argus_lib::db::sandbox_sessions;
 use argus_lib::proxy::server::{route_incoming_first_byte, IncomingRoute};
 use argus_lib::proxy::transparent::{evaluate_transparent_gate, TransparentGateResult};
 use argus_lib::util::process_identity::process_boot_id;
-use protocol::test_fixtures::minimal_client_hello_with_sni;
+use argus_protocol::test_fixtures::minimal_client_hello_with_sni;
 use rusqlite::Connection;
 
 #[test]

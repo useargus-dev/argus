@@ -5,7 +5,7 @@ use std::io::{BufRead, BufReader, Write};
 use std::path::PathBuf;
 use std::time::Duration;
 
-use protocol::{
+use argus_protocol::{
     ipc_pipe_name, IpcFetchEnvRequest, IpcResponse, ProxyConfigPayload, SandboxListRequest,
     SandboxSessionInfo, SandboxCreateRequest, SandboxRegisterPidsRequest, SandboxRevokeRequest,
 };
@@ -68,10 +68,7 @@ pub fn ipc_endpoint() -> String {
 }
 
 pub fn socket_path() -> PathBuf {
-    dirs::home_dir()
-        .unwrap_or_else(|| PathBuf::from("."))
-        .join(".argus")
-        .join("argus.sock")
+    argus_paths::argus_data_dir().join("argus.sock")
 }
 
 fn connection_hint() -> String {

@@ -213,6 +213,13 @@ pub fn invalidate_sessions_for_bucket(bucket_id: &str) {
     }
 }
 
+/// Drop every PID/session/relay-secret entry (sign-out / lock teardown).
+pub fn clear_all() {
+    if let Ok(mut guard) = SessionCache::global().lock() {
+        guard.clear();
+    }
+}
+
 pub fn invalidate_revoked_sessions(revoked: &[(String, Vec<u32>)]) {
     for (session_id, pids) in revoked {
         invalidate_session_cache(session_id);

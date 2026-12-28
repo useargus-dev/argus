@@ -1,6 +1,6 @@
 //! Temporary stderr trace for `argus run` transparent capture (debug builds or `ARGUS_CAPTURE_LOG=1`).
 //!
-//! Relay/auth lines are also appended to `~/.argus/capture-trace.log` so the desktop app
+//! Relay/auth lines are also appended to `{argus_data_dir}/capture-trace.log` so the desktop app
 //! (no console) still leaves a trail during installed-build debugging.
 
 use std::fs::OpenOptions;
@@ -19,11 +19,7 @@ pub fn enabled() -> bool {
 }
 
 fn trace_log_path() -> Option<PathBuf> {
-    #[cfg(windows)]
-    let home = std::env::var("USERPROFILE").ok()?;
-    #[cfg(not(windows))]
-    let home = std::env::var("HOME").ok()?;
-    Some(PathBuf::from(home).join(".argus").join("capture-trace.log"))
+    Some(argus_paths::argus_data_dir().join("capture-trace.log"))
 }
 
 fn should_persist_to_file(component: &str) -> bool {
@@ -52,7 +48,7 @@ fn append_trace_file(component: &str, message: &str) {
     );
 }
 
-/// Print a capture trace line to stderr (`[argus-capture] …`) and optionally `~/.argus/capture-trace.log`.
+/// Print a capture trace line to stderr (`[argus-capture] …`) and optionally the data-dir trace file.
 pub fn log(component: &str, message: impl AsRef<str>) {
     let message = message.as_ref();
     if enabled() {

@@ -1,92 +1,46 @@
-//! OS process identity helpers (boot ID, liveness).
+//! OS process identity helpers (boot ID, liveness) — thin adapter over `argus-process`.
+
+use argus_process::{process_boot_id as raw_boot_id, process_is_alive as raw_alive, ProcessIdError};
 
 use crate::error::{AppError, AppResult};
 
 /// Stable process identity for the lifetime of a process (survives PID reuse).
 pub fn process_boot_id(pid: u32) -> AppResult<String> {
-    if pid == 0 {
-        return Err(AppError::message("PROCESS_ID", "invalid pid"));
-    }
-    read_boot_id(pid).ok_or_else(|| {
-        AppError::message(
+    raw_boot_id(pid).map_err(|e| match e {
+        ProcessIdError::InvalidPid => AppError::message("PROCESS_ID", "invalid pid"),
+        ProcessIdError::Unavailable(p) => AppError::message(
             "PROCESS_ID",
-            format!("could not read process identity for pid {pid}"),
-        )
+            format!("could not read process identity for pid {p}"),
+        ),
     })
 }
 
 pub fn process_is_alive(pid: u32) -> bool {
-    if pid == 0 {
-        return false;
-    }
-    probe_alive(pid)
+    raw_alive(pid)
 }
 
-#[cfg(target_os = "linux")]
-fn read_boot_id(pid: u32) -> Option<String> {
-    let stat = std::fs::read_to_string(format!("/proc/{pid}/stat")).ok()?;
-    // Field 22 (1-indexed) after comm in parens is starttime.
-    let after_comm = stat.rsplit(')').next()?.trim();
-    let fields: Vec<&str> = after_comm.split_whitespace().collect();
-    // Field 22 (1-indexed) in proc(5) is starttime; first token after comm is field 3.
-    fields.get(19).map(|s| s.to_string())
-}
+#[cfg(test)]
+mod tests {
+    use super::*;
 
-#[cfg(target_os = "linux")]
-fn probe_alive(pid: u32) -> bool {
-    std::path::Path::new(&format!("/proc/{pid}")).exists()
-}
-
-#[cfg(windows)]
-fn read_boot_id(pid: u32) -> Option<String> {
-    use windows_sys::Win32::Foundation::CloseHandle;
-    use windows_sys::Win32::System::Threading::{
-        GetProcessTimes, OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION,
-    };
-
-    unsafe {
-        let handle = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid);
-        if handle.is_null() {
-            return None;
+    #[test]
+    fn current_process_has_boot_id_and_is_alive() {
+        let pid = std::process::id();
+        #[cfg(any(target_os = "linux", windows, target_os = "macos"))]
+        {
+            let boot = process_boot_id(pid).expect("boot id for self");
+            assert!(!boot.is_empty());
+            assert!(process_is_alive(pid));
         }
-        let mut created = windows_sys::Win32::Foundation::FILETIME {
-            dwLowDateTime: 0,
-            dwHighDateTime: 0,
-        };
-        let mut exit = created;
-        let mut kernel = created;
-        let mut user = created;
-        let ok = GetProcessTimes(handle, &mut created, &mut exit, &mut kernel, &mut user);
-        CloseHandle(handle);
-        if ok == 0 {
-            return None;
+        #[cfg(not(any(target_os = "linux", windows, target_os = "macos")))]
+        {
+            let _ = process_boot_id(pid);
         }
-        let t = ((created.dwHighDateTime as u64) << 32) | created.dwLowDateTime as u64;
-        Some(format!("{t}"))
     }
-}
 
-#[cfg(windows)]
-fn probe_alive(pid: u32) -> bool {
-    use windows_sys::Win32::Foundation::CloseHandle;
-    use windows_sys::Win32::System::Threading::{OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION};
-
-    unsafe {
-        let handle = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid);
-        if handle.is_null() {
-            return false;
-        }
-        CloseHandle(handle);
-        true
+    #[test]
+    fn pid_zero_is_invalid() {
+        assert!(process_boot_id(0).is_err());
+        assert!(!process_is_alive(0));
     }
-}
-
-#[cfg(not(any(target_os = "linux", windows)))]
-fn read_boot_id(_pid: u32) -> Option<String> {
-    None
-}
-
-#[cfg(not(any(target_os = "linux", windows)))]
-fn probe_alive(_pid: u32) -> bool {
-    false
 }

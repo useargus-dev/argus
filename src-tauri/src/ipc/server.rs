@@ -9,6 +9,7 @@ use crate::infra::db;
 use crate::error::AppError;
 use crate::ipc::handler;
 use crate::ipc::peer;
+#[cfg(windows)]
 use crate::ipc::pipe_security;
 use crate::ipc::protocol::{IpcRequest, IpcResponse};
 use crate::sessions::PendingApprovalStore;
@@ -136,7 +137,7 @@ async fn serve_windows_pipe(
     pending_store: &Arc<PendingApprovalStore>,
     shutdown_rx: &mut watch::Receiver<bool>,
 ) -> Result<(), String> {
-    use protocol::ipc_pipe_name;
+    use argus_protocol::ipc_pipe_name;
 
     let pipe_name = ipc_pipe_name();
     let mut server = pipe_security::create_ipc_pipe(&pipe_name, true).map_err(|e| e.to_string())?;

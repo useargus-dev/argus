@@ -1,6 +1,6 @@
-//! Re-export shared IPC protocol types from `protocol` (source of truth: `crates/protocol`).
+//! Re-export shared IPC protocol types from `argus-protocol` (`crates/protocol`).
 
-pub use protocol::*;
+pub use argus_protocol::*;
 
 // Legacy alias used by desktop IPC server.
 pub type IpcRequest = IpcFetchEnvRequest;

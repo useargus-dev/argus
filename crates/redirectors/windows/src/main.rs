@@ -18,7 +18,7 @@ use mitmproxy::windows::network::network_table;
 use mitmproxy::processes::get_process_name;
 use mitmproxy::MAX_PACKET_SIZE;
 use prost::Message;
-use protocol::capture_log;
+use argus_protocol::capture_log;
 use std::io::Cursor;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::windows::named_pipe::{ClientOptions, NamedPipeClient, PipeMode};

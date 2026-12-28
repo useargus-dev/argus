@@ -27,19 +27,29 @@ styles/       global CSS
 api/          Tauri command handlers (thin)
 infra/        db, persistence
 crypto/       encryption, kdf, totp
-proxy/        local HTTPS proxy
-ipc/          client SDK socket server
+proxy/        local HTTPS proxy (server/, transparent, peer_relay, …)
+ipc/          client SDK socket server (handler/, peer/, …)
+sandbox/      sandbox sessions, gate, cache
 register/     account registration flow
 sessions/     pending access sessions
-util/         helpers (fs, secure, biometry, …)
-app/          run, tray (via lib.rs / main.rs)
+util/         helpers (fs, secure, biometry, process_identity adapter, …)
 ```
+
+Bootstrap/tray live in `lib.rs` / `main.rs` (not a separate `app/` module).
+
+Shared leaf crates (workspace): `argus-paths`, `argus-process`, `argus-protocol` (folder `crates/protocol`), `intercept`, `ipc-client`.
 
 Business logic lives in `api/` handlers and `infra/db/` today; a dedicated `domain/` layer is optional future work.
 
+## Frontend bridge
+
+Typed Tauri invokes: [`src/core/bridge.ts`](../src/core/bridge.ts) (not `lib/tauri-bridge.ts`).
+
 ## SDKs
 
-- `node-argus/src/{env,proxy,ipc}/`
-- `py-argus/useargus/{env,proxy,ipc}/` (each subpackage has `__init__.py`)
+Published client SDKs live in **sibling repositories** (not under this tree):
 
-Public npm/PyPI exports stay stable; internal paths follow the rules above.
+- [node-argus](https://github.com/useargus-dev/node-argus) — `@useargus/node`
+- [py-argus](https://github.com/useargus-dev/py-argus) — `useargus`
+
+This repo ships the desktop app, CLI sidecar, and shared crates (`argus-paths`, `argus-process`, `argus-protocol`, `intercept`, `ipc-client`).

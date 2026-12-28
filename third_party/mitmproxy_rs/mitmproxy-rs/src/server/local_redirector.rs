@@ -143,7 +143,11 @@ pub fn start_local_redirector(
             .ok_or_else(|| anyhow::anyhow!("invalid path"))?
             .join("Mitmproxy Redirector.app.tar");
         let copy_task = macos::copy_redirector_app(redirector_tar)?;
-        let conf = MacosConf;
+        let conf = MacosConf {
+            executable_path: std::path::PathBuf::from(
+                "/Applications/Mitmproxy Redirector.app/Contents/MacOS/Mitmproxy Redirector",
+            ),
+        };
         pyo3_async_runtimes::tokio::future_into_py(py, async move {
             if let Some(copy_task) = copy_task {
                 tokio::task::spawn_blocking(copy_task)

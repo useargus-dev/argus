@@ -1,6 +1,6 @@
 //! Relay header + TLS peel path used by transparent proxy server.
 
-use protocol::relay_frame;
+use argus_protocol::relay_frame;
 
 #[test]
 fn relay_header_precedes_tls_record() {

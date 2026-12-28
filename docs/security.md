@@ -5,7 +5,7 @@
 > Researchers: start with [SECURITY.md](../SECURITY.md) at the repository root.  
 > **IPC / client grants / socket server** are **shipped** on desktop (v0.1): local socket/pipe, OS-verified fingerprint, grant table, requests popup window, approvals page. **Node.js and Python client libraries** are **published**; Go, Ruby, and Java SDKs remain **in development**.
 
-**Related:** [architecture.md](./architecture.md) · [plan.md](./plan.md)
+**Related:** [architecture.md](./architecture.md) · [archive/plan.md](./archive/plan.md)
 
 ---
 
@@ -141,7 +141,7 @@ $argon2id$v=19$m=65536,t=3,p=4$<salt_b64>$<hash_b64>
 | Activation   | `PRAGMA key = "x'...hex...'"` immediately after open      |
 | Verification | `SELECT count(*) FROM sqlite_schema` — fails if wrong key |
 
-**Implementation note:** Use `rusqlite` + `bundled-sqlcipher` in Rust core — **not** frontend `tauri-plugin-sql` for the vault ([rationale](https://codeforreal.com/blogs/setup-encrypted-sqlitedb-in-tauri-with-drizzle-orm/)).
+**Implementation note:** Use `rusqlite` + `bundled-sqlcipher-vendored-openssl` in Rust core — **not** frontend `tauri-plugin-sql` for the vault ([rationale](https://codeforreal.com/blogs/setup-encrypted-sqlitedb-in-tauri-with-drizzle-orm/)).
 
 ### 4.3 Per-value encryption (AES-256-GCM)
 
@@ -285,7 +285,7 @@ Biometric unlocks a **device-bound** key in OS secure storage — it does **not*
 
 ### 8.1 Transport
 
-Unix socket `~/.argus/argus.sock` (`0600` after bind) / Windows named pipe `\\.\pipe\argus`. Server starts on sign-in, stops on sign-out. Window may be hidden (tray) while IPC stays up if **Run in background** is enabled.
+Unix socket `~/.argus/argus.sock` (`0600` after bind) / Windows named pipe `\\.\pipe\argus-{sessionId}` (legacy fallback `\\.\pipe\argus` when session id is unavailable). Server starts on sign-in, stops on sign-out. Window may be hidden (tray) while IPC stays up if **Run in background** is enabled.
 
 ### 8.2 Bucket client token security
 
@@ -320,8 +320,9 @@ Desktop UI shows `ARGUS_BUCKET_ID` and `ARGUS_BUCKET_TOKEN` in project `.env`. I
 | Grant binding | PID registration and transparent gate require an active `client_grants` row for the session's `grant_id` |
 | Relay Tier 2 | Per-session `relay_secret` (in-memory only) + HMAC-signed relay header; proxy verifies redirector peer exe + tag before MITM |
 | PID reuse | `process_boot_id` captured at register; transparent gate compares live boot ID and deletes stale PID rows on mismatch |
-| Lifecycle | Grant revoke and bucket proxy disable / tray deactivate cascade session revoke + cache invalidation |
+| Lifecycle | Grant revoke and bucket proxy disable / tray deactivate cascade session revoke + cache invalidation; **sign-out** revokes all sandbox sessions and clears the PID/relay cache |
 | SDK `ARGUS_SANDBOX=1` | Client-side skip only; server PID + grant checks remain authoritative |
+| macOS NE control socket | Listener under `/tmp/argus-XXXXXXXX/control.sock` (`0700` dir / `0600` sock); helper accepts only `/tmp/argus-` paths. Remaining threat: a **local same-user** attacker who can race or replace the socket before the System Extension connects — full peer code-signing / audit-token binding of the controller is deferred |
 
 ---
 
@@ -422,7 +423,7 @@ The **requests window** is a compact bottom-right popup opened via system tray (
 
 ## 11. Secret Type Access Matrix
 
-Enforced in **`ipc/handler.rs`** and **`commands/secrets.rs`** (double-check UI cannot bypass).
+Enforced in **`ipc/handler/`** and **`api/`** (double-check UI cannot bypass).
 
 | `type`              | Socket inject                   | CLI          | UI `get_secret` |
 | ------------------- | ------------------------------- | ------------ | --------------- |

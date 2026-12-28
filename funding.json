@@ -6,7 +6,7 @@
     "role": "maintainer",
     "name": "Sushant Samuel",
     "email": "ssamuel.sushant@gmail.com",
-    "description": "Maintainer of Argus (useargus.dev), a local-first secrets vault and approval gateway for developer environments. The project is at v0.2: a cross-platform Tauri desktop app with SQLCipher storage, OS-verified IPC grants, optional per-bucket HTTP MITM proxy, and published Python/Node client libraries.\n\nArgus is AGPL-3.0 community edition, actively developed but not yet independently security-audited. I work on it part-time alongside other commitments.\n\nPrimary one-time ask: $50,000 across two active plans — independent security audit ($25,000) and argus run v0.3 development ($25,000). Other roadmap items are secondary and marked inactive in this manifest.",
+    "description": "Maintainer of Argus (useargus.dev), a local-first secrets vault and approval gateway for developer environments. The project is at v0.3: a cross-platform Tauri desktop app with SQLCipher storage, OS-verified IPC grants, optional per-bucket HTTP MITM proxy, argus run OS capture (Linux/Windows/macOS), and published Python/Node client libraries.\n\nArgus is AGPL-3.0 community edition, actively developed but not yet independently security-audited. I work on it part-time alongside other commitments.\n\nPrimary one-time ask: independent security audit ($25,000). Other roadmap items are secondary and marked inactive in this manifest.",
     "webpageUrl": {
       "url": "https://useargus.dev",
       "wellKnown": "https://useargus.dev/.well-known/funding-manifest-urls"
@@ -16,7 +16,7 @@
     {
       "guid": "argus",
       "name": "Argus",
-      "description": "Privacy-first secrets vault and local approval gateway. Secrets live in an encrypted SQLCipher database on the user's machine; apps request bucket env vars over a local Unix socket or Windows named pipe. Each request is gated by OS-verified process fingerprint, bucket client token, and human approval with configurable TTL.\n\nShipped (v0.2): desktop app (Windows, macOS, Linux), vault CRUD, buckets, audit log, Argus Proxy (loopback MITM on ports 9000–9100 with placeholder rewrite and host allowlists), Python and Node SDKs.\n\nPlanned: argus run for OS-level transparent HTTP/HTTPS capture (mitmproxy_rs redirectors + existing Argus MITM stack), CLI commands, Go/Ruby/Java clients, and self-hosted team infrastructure.\n\nImpact: reduces plaintext secrets in repos and shell history, gives developers explicit control over which processes receive credentials, and keeps secrets off third-party cloud vault APIs for local workflows. Honest limits: not audited yet; root/kernel attackers and coerced approvals remain out of scope; proxy mode requires trust in local MITM.",
+      "description": "Privacy-first secrets vault and local approval gateway. Secrets live in an encrypted SQLCipher database on the user's machine; apps request bucket env vars over a local Unix socket or Windows named pipe. Each request is gated by OS-verified process fingerprint, bucket client token, and human approval with configurable TTL.\n\nShipped (v0.3): desktop app (Windows, macOS, Linux), vault CRUD, buckets, audit log, Argus Proxy (loopback MITM on ports 9000–9100 with placeholder rewrite and host allowlists), argus run OS-level capture (Linux eBPF, Windows WinDivert, macOS Network Extension), Python and Node SDKs.\n\nPlanned: additional CLI commands, Go/Ruby/Java clients, and self-hosted team infrastructure.\n\nImpact: reduces plaintext secrets in repos and shell history, gives developers explicit control over which processes receive credentials, and keeps secrets off third-party cloud vault APIs for local workflows. Honest limits: not audited yet; root/kernel attackers and coerced approvals remain out of scope; proxy mode requires trust in local MITM.",
       "webpageUrl": {
         "url": "https://useargus.dev",
         "wellKnown": "https://useargus.dev/.well-known/funding-manifest-urls"
@@ -98,9 +98,9 @@
       },
       {
         "guid": "run-mode-v03",
-        "status": "active",
+        "status": "inactive",
         "name": "argus run — OS sandbox capture (v0.3)",
-        "description": "Build argus run <command> CLI sidecar and OS-level transparent HTTP/HTTPS capture via mitmproxy_rs (Linux eBPF, then Windows WinDivert, macOS Network Extension). Includes sandbox session grants, transparent proxy acceptor in Argus core, and doctor/status/traffic commands. Wrapped process trees use existing bucket rewrite rules without per-library proxy wiring.",
+        "description": "Initial argus run CLI + OS capture shipped in v0.3 (Linux eBPF, Windows WinDivert, macOS Network Extension). Remaining work (NE peer code-signing, host/SNI checks, doctor/traffic UX) tracked under security-audit and hardening plans rather than as a separate active funding ask.",
         "amount": 25000,
         "currency": "USD",
         "frequency": "one-time",

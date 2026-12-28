@@ -236,6 +236,27 @@ pub fn revoke_all_sessions_for_bucket(
     Ok(out)
 }
 
+/// Revoke every non-revoked sandbox session (used on sign-out).
+pub fn revoke_all_active_sessions(conn: &Connection) -> AppResult<Vec<(String, Vec<u32>)>> {
+    let mut stmt = conn
+        .prepare("SELECT id FROM sandbox_sessions WHERE revoked_at IS NULL")
+        .map_err(|e| AppError::message("DB_ERROR", e.to_string()))?;
+    let ids: Vec<String> = stmt
+        .query_map([], |r| r.get(0))
+        .map_err(|e| AppError::message("DB_ERROR", e.to_string()))?
+        .filter_map(|r| r.ok())
+        .collect();
+
+    let mut out = Vec::new();
+    for session_id in ids {
+        let pids = list_session_pids(conn, &session_id)?;
+        if revoke_session(conn, &session_id)? {
+            out.push((session_id, pids));
+        }
+    }
+    Ok(out)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

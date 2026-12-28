@@ -69,7 +69,7 @@ If you cannot license your work under AGPL-3.0, do not submit a pull request; co
 - Accessibility and UI polish
 - Rust/Tauri hardening aligned with [docs/security.md](docs/security.md)
 
-Large features (IPC server, client SDKs) should be discussed in an issue first—see [docs/plan.md](docs/plan.md).
+Large features (IPC server, client SDKs) should be discussed in an issue first—see [docs/archive/plan.md](docs/archive/plan.md) (historical).
 
 ## Code of conduct
 

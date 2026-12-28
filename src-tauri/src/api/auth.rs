@@ -337,6 +337,21 @@ pub fn sign_out(app: AppHandle, state: State<'_, AppState>) -> Result<(), String
         .0
         .lock()
         .map_err(|_| AppError::message("LOCK_ERROR", "state poisoned"))?;
+
+    // Revoke sandbox sessions + clear PID/relay cache before dropping the DB pool.
+    let teardown = if let Some(pool) = inner.db.as_ref() {
+        match pool.lock() {
+            Ok(conn) => crate::sandbox::lifecycle::teardown_all_sandbox_state(Some(&conn)),
+            Err(_) => crate::sandbox::lifecycle::teardown_all_sandbox_state(None),
+        }
+    } else {
+        crate::sandbox::lifecycle::teardown_all_sandbox_state(None)
+    };
+    if let Err(_e) = teardown {
+        // Still clear in-memory cache even if DB revoke failed.
+        crate::sandbox::cache::clear_all();
+    }
+
     inner.clear_session();
     inner.register_draft = None;
     drop(inner);

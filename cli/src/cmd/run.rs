@@ -10,13 +10,19 @@ use ipc_client::{
 use intercept::{
     elevation_notice, intercept_spec_for_pids, start_redirector,
 };
-use process_tree::spawn_watcher;
+use argus_process::spawn_watcher;
 use clap::Args;
 
 use crate::config::resolve_bucket;
 use crate::paths::{argus_home, redirector_path};
-use crate::spawn::{build_run_command, release_paused_child, spawn_paused};
-use protocol::capture_log;
+use crate::spawn::{
+    build_run_command, release_paused_child, spawn_paused, wait_paused_child,
+    wait_with_signals_child,
+};
+use argus_protocol::capture_log;
+
+#[cfg(target_os = "macos")]
+use crate::paths::ensure_macos_redirector_installed;
 
 #[derive(Args, Debug)]
 pub struct RunArgs {
@@ -49,21 +55,8 @@ pub async fn run(args: RunArgs) -> Result<()> {
         .map(|p| p.display().to_string());
 
     if args.dry_run {
-        #[cfg(target_os = "macos")]
-        if !args.no_proxy {
-            println!("Note: network capture is not supported on macOS yet.");
-            println!("  Use --no-proxy for secrets-only mode, or Linux/Windows for full capture.");
-        }
         print_dry_run(&bucket.bucket_id, &args)?;
         return Ok(());
-    }
-
-    #[cfg(target_os = "macos")]
-    if !args.no_proxy {
-        anyhow::bail!(
-            "argus run network capture is not supported on macOS yet. \
-             Use --no-proxy to run with injected secrets only, or use Linux or Windows for full sandbox capture."
-        );
     }
 
     let session = sandbox_create(
@@ -117,11 +110,15 @@ pub async fn run(args: RunArgs) -> Result<()> {
     }
 
     let home = argus_home();
+    #[cfg(target_os = "macos")]
+    let redirector_path = ensure_macos_redirector_installed()
+        .context("failed to install Argus Redirector.app")?;
+    #[cfg(not(target_os = "macos"))]
     let redirector_path = redirector_path();
     capture_log::log(
         "run",
         format!(
-            "ARGUS_HOME={} (exists={})",
+            "install_home={} (exists={})",
             home.display(),
             home.is_dir()
         ),
@@ -197,7 +194,7 @@ pub async fn run(args: RunArgs) -> Result<()> {
 
     // Spawn paused, register intercept, then release — closes the early-network race.
     let mut paused = spawn_paused(&args.command, &child_env)?;
-    let root_pid = paused.child.id().unwrap_or(0);
+    let root_pid = paused.id();
     capture_log::log("run", format!("spawned paused child pid={root_pid}"));
     capture_log::log(
         "run",
@@ -252,12 +249,9 @@ pub async fn run(args: RunArgs) -> Result<()> {
         }
     });
 
-    let exit_code = wait_with_signals(&mut paused.child).await?;
+    let exit_code = wait_paused_child(&mut paused).await?;
     watcher.stop();
-    match Arc::try_unwrap(redirector) {
-        Ok(r) => r.stop().await,
-        Err(_) => {}
-    }
+    redirector.stop().await;
     let _ = sandbox_revoke(&session.session_id, DEFAULT_TIMEOUT);
     std::process::exit(exit_code);
 }
@@ -281,7 +275,12 @@ fn print_dry_run(bucket_id: &str, args: &RunArgs) -> Result<()> {
     println!("Dry run — argus run plan:");
     println!("  Bucket:     {bucket_id}");
     println!("  Env file:   {}", args.env.display());
-    println!("  ARGUS_HOME: {}", argus_home().display());
+    println!("  Install home: {}", argus_home().display());
+    if let Ok(env) = std::env::var("ARGUS_HOME") {
+        if PathBuf::from(&env) != argus_home() {
+            println!("  ARGUS_HOME:   {env} (ignored; install layout wins — set ARGUS_FORCE_HOME=1 to override)");
+        }
+    }
     println!("  Redirector: {}", redirector_path().display());
     if args.no_proxy {
         println!("  Mode:       secrets-only (--no-proxy, no OS capture)");
@@ -320,73 +319,7 @@ async fn run_child(
             command.first().unwrap_or(&"?".into())
         )
     })?;
-    wait_with_signals(&mut child).await
-}
-
-async fn wait_with_signals(child: &mut tokio::process::Child) -> Result<i32> {
-    #[cfg(unix)]
-    {
-        use nix::sys::signal::{kill, Signal};
-        use nix::unistd::Pid;
-        use tokio::signal::unix::{signal, SignalKind};
-
-        let pid = child.id().map(|id| Pid::from_raw(id as i32));
-        let mut sigint = signal(SignalKind::interrupt()).ok();
-        let mut sigterm = signal(SignalKind::terminate()).ok();
-
-        loop {
-            tokio::select! {
-                status = child.wait() => {
-                    return Ok(status?.code().unwrap_or(1));
-                }
-                _ = async {
-                    if let Some(s) = &mut sigint { s.recv().await; }
-                }, if sigint.is_some() => {
-                    if let Some(p) = pid {
-                        let _ = kill(p, Signal::SIGINT);
-                    }
-                }
-                _ = async {
-                    if let Some(s) = &mut sigterm { s.recv().await; }
-                }, if sigterm.is_some() => {
-                    if let Some(p) = pid {
-                        let _ = kill(p, Signal::SIGTERM);
-                    }
-                }
-            }
-        }
-    }
-
-    #[cfg(windows)]
-    {
-        use tokio::signal::windows::{ctrl_break, ctrl_c};
-
-        let mut sig_c = ctrl_c().ok();
-        let mut sig_break = ctrl_break().ok();
-
-        loop {
-            tokio::select! {
-                status = child.wait() => {
-                    return Ok(status?.code().unwrap_or(1));
-                }
-                _ = async {
-                    if let Some(s) = &mut sig_c { s.recv().await; }
-                }, if sig_c.is_some() => {
-                    let _ = child.start_kill();
-                }
-                _ = async {
-                    if let Some(s) = &mut sig_break { s.recv().await; }
-                }, if sig_break.is_some() => {
-                    let _ = child.start_kill();
-                }
-            }
-        }
-    }
-
-    #[cfg(not(any(unix, windows)))]
-    {
-        Ok(child.wait().await?.code().unwrap_or(1))
-    }
+    wait_with_signals_child(&mut child).await
 }
 
 fn map_ipc_error(err: IpcClientError) -> anyhow::Error {

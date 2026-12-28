@@ -5,7 +5,7 @@
 
 > **Implementation note:** **IPC** (local socket/pipe + OS-verified fingerprint + grants + requests popup window + approvals page) and **tray** (hide-on-close, left-click opens requests) are **shipped** on desktop. **Node.js and Python client libraries** are **published**; Go, Ruby, and Java SDKs remain **in development**. Advanced tray menus (per-bucket submenu, pause IPC) remain **planned**. See [README](../README.md).
 
-**Related documents:** [plan.md](./plan.md) · [design.md](./design.md) · [security.md](./security.md)
+**Related documents:** [archive/plan.md](./archive/plan.md) · [design.md](./design.md) · [security.md](./security.md)
 
 ---
 
@@ -121,12 +121,13 @@ References: [Tauri Security Model](https://v2.tauri.app/security/), [Isolation P
 │  ┌─────────────────────────────┐    ┌──────────────────────────────────┐ │
 │  │     Presentation (React)     │    │         Domain Core (Rust)        │ │
 │  │                              │    │                                   │ │
-│  │  pages/                      │    │  commands/  ← Tauri invoke API    │ │
-│  │  components/                 │◄──►│  db/        ← SQLCipher + repos    │ │
+│  │  features/                   │    │  api/       ← Tauri invoke API     │ │
+│  │  shared/                     │◄──►│  infra/db/  ← SQLCipher + repos    │ │
 │  │  state/ (Zustand)            │    │  crypto/    ← KDF, AES-GCM, TOTP   │ │
-│  │  hooks/                      │    │  ipc/       ← IPC server + peer     │ │
-│  │  lib/tauri-bridge.ts         │    │  sessions/  ← pending approvals     │ │
-│  │                              │    │  background/← timers, lock watcher  │ │
+│  │  core/bridge.ts              │    │  ipc/       ← IPC server + peer     │ │
+│  │                              │    │  sandbox/   ← run sessions + gate   │ │
+│  │                              │    │  proxy/     ← bucket MITM proxy     │ │
+│  │                              │    │  sessions/  ← pending approvals     │ │
 │  └─────────────────────────────┘    └──────────────────────────────────┘ │
 │              │ events: client-access-requested, locked, expiry-alert     │
 │              │ invoke: unlock, secrets.*, buckets.*, ...                   │
@@ -228,7 +229,7 @@ sign_out()
 |---|---|---|---|
 | `argus.db` | All | `0600` (user read/write) | Created first run |
 | `argus.sock` | macOS, Linux | `0600` after bind | Created on sign-in, removed on sign-out |
-| `\\.\pipe\argus` | Windows | DACL: current user only | Same lifecycle |
+| `\\.\pipe\argus-{sessionId}` | Windows | DACL: current user only | Session-scoped; legacy fallback `\\.\pipe\argus` |
 | `logs/` (optional) | All | `0700` dir | Debug builds only; no secrets |
 
 Use `dirs` crate → `data_local_dir()` / equivalent, then `~/.argus` (documented, not hardcoded to `$HOME` on Windows).
@@ -239,7 +240,7 @@ Use `dirs` crate → `data_local_dir()` / equivalent, then `~/.argus` (documente
 |---|---|---|---|
 | **Linux** | `AF_UNIX` `SOCK_STREAM` | `~/.argus/argus.sock` | `chmod 0600` after `bind`; peer UID check optional hardening |
 | **macOS** | Same as Linux | Same | Same; screen lock via `NSWorkspace` notification |
-| **Windows** | Named pipe | `\\.\pipe\argus` | Custom security descriptor: **no** `Everyone` / `Anonymous`; current-user SID only; consider `FILE_FLAG_FIRST_PIPE_INSTANCE` |
+| **Windows** | Named pipe | `\\.\pipe\argus-{sessionId}` | Custom security descriptor: **no** `Everyone` / `Anonymous`; current-user SID only; consider `FILE_FLAG_FIRST_PIPE_INSTANCE`; legacy name `\\.\pipe\argus` if session id unavailable |
 
 **Protocol:** newline-delimited JSON (NDJSON), one request per connection, max message size **64 KiB** (configurable).
 
@@ -274,58 +275,31 @@ src-tauri/src/
 ├── lib.rs                  # Module tree, AppState
 ├── state.rs                # AppState: pool, unlock flag, socket handle, pending map
 │
-├── db/
-│   ├── mod.rs              # Pool lifecycle, PRAGMA key, migrations runner
-│   ├── migrations/         # Versioned SQL (001_initial.sql, ...)
-│   ├── secrets.rs
-│   ├── buckets.rs
-│   ├── approvals.rs
-│   ├── audit.rs
-│   └── settings.rs
-│
-├── crypto/
-│   ├── mod.rs
-│   ├── kdf.rs              # Argon2id hash + db_key derivation
-│   ├── value_enc.rs        # AES-256-GCM for secrets.value blob
-│   └── totp.rs             # RFC 6238 verify/generate
-│
+├── api/                    # Tauri invoke command handlers (thin)
+├── infra/db/               # SQLCipher pool, migrations, repos
+├── crypto/                 # Argon2id, AES-256-GCM, TOTP
 ├── ipc/
-│   ├── mod.rs              # Public API
 │   ├── server.rs           # Listener start/stop (cfg unix / windows)
-│   ├── handler.rs          # Per-connection state machine + grant logic
-│   ├── protocol.rs         # serde IpcRequest / IpcResponse types
-│   └── peer/
-│       ├── mod.rs          # from_connected_stream (unix/windows)
-│       ├── resolve.rs      # PID → VerifiedClient + fingerprint
-│       ├── machine_id.rs   # OS-specific stable machine identifier
-│       └── proc_info.rs    # Native process inspection (cmdline, cwd)
-│
-├── sessions/
-│   ├── pending.rs          # ClientAccessRequestEvent queue (15-min window)
-│   └── store.rs            # request_id → oneshot::Sender<ApprovalDecision>
-│
-├── background/
-│   ├── mod.rs
-│   ├── expiry_checker.rs
-│   ├── approval_cleanup.rs
-│   └── lock_watcher.rs
-│
-└── commands/
-    ├── mod.rs
-    ├── auth.rs
-    ├── secrets.rs
-    ├── buckets.rs
-    ├── clients.rs          # IPC grant management + requests window commands
-    ├── audit.rs
-    └── settings.rs
+│   ├── protocol.rs         # Re-export of argus-protocol + legacy aliases
+│   ├── handler/            # Per-connection state machine + grant logic
+│   └── peer/               # PID → VerifiedClient + fingerprint
+├── proxy/
+│   ├── server/             # Bucket HTTPS MITM
+│   ├── transparent.rs      # Sandbox stream MITM
+│   └── peer_relay.rs       # Tier-1 relay attestation
+├── sandbox/                # Sessions, gate, cache, lifecycle
+├── sessions/               # Pending client-access approvals
+└── util/                   # fs, secure, biometry, process_identity adapter
 ```
+
+Shared workspace crates: `argus-paths`, `argus-process`, `argus-protocol`, `intercept` (CLI only), `ipc-client`.
 
 ### 7.2 Recommended crates
 
 | Concern | Crate | Notes |
 |---|---|---|
 | Async runtime | `tokio` | Socket server + background tasks |
-| DB | `rusqlite` + `libsqlite3-sys` feature `bundled-sqlcipher` | **Not** `tauri-plugin-sql` for vault — Rust must own the pool ([community guidance](https://codeforreal.com/blogs/setup-encrypted-sqlitedb-in-tauri-with-drizzle-orm/)) |
+| DB | `rusqlite` + feature `bundled-sqlcipher-vendored-openssl` | **Not** `tauri-plugin-sql` for vault — Rust must own the pool ([community guidance](https://codeforreal.com/blogs/setup-encrypted-sqlitedb-in-tauri-with-drizzle-orm/)) |
 | Password KDF | `argon2` | Argon2id per [OWASP](https://cheatsheetseries.owasp.org/cheatsheets/Password_Storage_Cheat_Sheet.html) |
 | Value encryption | `aes-gcm` | Per-value nonce |
 | HKDF | `hkdf` + `sha2` | `value_key` from `db_key` |
@@ -419,8 +393,7 @@ src/
 │   ├── buckets.tsx
 │   ├── approvals.tsx          # Grant management (main window)
 │   ├── requests.tsx           # IPC access requests (tray popup window)
-│   └── settings.tsx
-├── bones/                      # boneyard-js generated skeletons
+│   ├── settings.tsx
 ├── state/
 │   ├── auth.store.ts
 │   ├── vault.store.ts
@@ -428,8 +401,8 @@ src/
 ├── hooks/
 │   ├── useTauriEvent.ts
 │   └── useUnlockState.ts
-├── lib/
-│   ├── tauri-bridge.ts        # typed invoke wrappers
+├── core/
+│   ├── bridge.ts              # typed invoke wrappers
 │   └── fuse-search.ts         # client-side FTS fallback
 └── types/
     ├── secret.ts
@@ -616,7 +589,7 @@ When **Enable proxy** is on for a bucket:
 - IPC `ok` responses may include a `proxy` object with `httpProxy`, `httpsProxy`, `noProxy`, and `caBundlePath` (`~/.argus/ca-bundle.pem`). SDKs expose per-library config helpers and agent builders (not global env patches).
 - Mappings with **proxy enabled** receive `argus-proxy-*` placeholders in `env`, never real secrets.
 - Each proxy-enabled mapping has its own `allowed_hosts` (suffix match). Requests to hosts not allowed by any active mapping receive **403**; MITM rewrite applies only for mappings that allow the request host.
-- On `CONNECT`, the proxy validates `Proxy-Authorization` (client token), an active `client_grants` row **for the connecting process fingerprint**, and OS-verified peer PID (Linux/macOS/Windows TCP table).
+- On `CONNECT`, the proxy validates `Proxy-Authorization` (client token), an active `client_grants` row **for the connecting process fingerprint**, and OS-verified peer PID via TCP connection-table lookup (Windows `GetExtendedTcpTable`, macOS `libproc` / `PROC_PIDFDSOCKETINFO`, Linux `/proc/net/tcp` + `/proc/*/fd`). Unix-domain credential options (`LOCAL_PEERPID` / `SO_PEERCRED`) apply to IPC sockets only, not TCP.
 - MITM TLS uses a local Argus CA; leaf certs are issued per destination host.
 - Header and UTF-8 body rewrite: placeholder substrings are replaced with real secrets before forwarding upstream.
 - Audit events: `PROXY_REQUEST`, `PROXY_HOST_DENIED`, `PROXY_GRANT_DENIED`.
@@ -779,7 +752,7 @@ The requests window works **even when the app is locked** (only requires signed-
 | **2 — CLI** | Shell | Same socket; `argus` binary path | Above + `ssh_key`, `certificate` (with confirm) |
 | **3 — UI** | Human | Tauri `invoke` | All types; copy-only for `credential` |
 
-Access matrix enforced in `ipc/handler.rs` and `commands/secrets.rs`.
+Access matrix enforced in `ipc/handler/` and `api/` (Tauri invoke handlers).
 
 ---
 
@@ -799,17 +772,16 @@ Access matrix enforced in `ipc/handler.rs` and `commands/secrets.rs`.
 
 ```
 argus-project/
-├── argus/                 # Desktop app (this repo path)
-├── node-argus/            # @useargus/node (published)
-├── py-argus/              # useargus on PyPI (published)
-├── clients/               # Future: go, ruby, java, cli
+├── argus/                 # Desktop + CLI (this repo)
+├── node-argus/            # @useargus/node (sibling repo)
+├── py-argus/              # useargus on PyPI (sibling repo)
 └── docs/
 ```
 
 ### Library contract (all SDKs)
 
 1. Read `ARGUS_BUCKET_ID` and `ARGUS_BUCKET_TOKEN` from `.env` (or env).
-2. Connect to `~/.argus/argus.sock` / `\\.\pipe\argus`.
+2. Connect to `~/.argus/argus.sock` / `\\.\pipe\argus-{sessionId}` (Windows).
 3. Send v3 request JSON (§11.1) — only `bucket_id`, `client_token`, optional `cwd`.
 4. Handle `ok` / `pending` / `denied` / `locked`.
 5. On first run, user approves in requests popup; grant TTL from bucket settings.
@@ -879,7 +851,6 @@ argus-project/
 | DB access | `rusqlite` + SQLCipher in Rust | Frontend must not touch DB; plugin-sql insufficient for crypto control |
 | UI | React 19 + TypeScript | Ecosystem; matches current scaffold |
 | CSS | Tailwind CSS v4 + `@tailwindcss/vite` | Bento layout, custom tokens |
-| Skeletons | boneyard-js + Vite plugin | Auto-captured loading UI |
 | UI components | Custom only | BentoCard, Avatar, SidebarProfile — see [design.md](./design.md) |
 | State | Zustand | Profile in auth store; secrets never persisted |
 | Auth UX | Local account + mandatory 2FA | Password + (TOTP **or** biometric); 3 scopes |
@@ -961,7 +932,6 @@ CREATE TABLE users (
 - [SQLCipher](https://www.zetetic.net/sqlcipher/)
 - [RFC 9106 Argon2](https://www.rfc-editor.org/rfc/rfc9106.html)
 - [Microsoft Named Pipe Security](https://learn.microsoft.com/en-us/windows/win32/ipc/named-pipe-security-and-access-rights)
-- [Boneyard — skeleton framework](https://github.com/0xGF/boneyard)
 
 ---
 
