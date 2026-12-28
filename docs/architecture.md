@@ -589,7 +589,7 @@ When **Enable proxy** is on for a bucket:
 - IPC `ok` responses may include a `proxy` object with `httpProxy`, `httpsProxy`, `noProxy`, and `caBundlePath` (`~/.argus/ca-bundle.pem`). SDKs expose per-library config helpers and agent builders (not global env patches).
 - Mappings with **proxy enabled** receive `argus-proxy-*` placeholders in `env`, never real secrets.
 - Each proxy-enabled mapping has its own `allowed_hosts` (suffix match). Requests to hosts not allowed by any active mapping receive **403**; MITM rewrite applies only for mappings that allow the request host.
-- On `CONNECT`, the proxy validates `Proxy-Authorization` (client token), an active `client_grants` row **for the connecting process fingerprint**, and OS-verified peer PID (Linux/macOS/Windows TCP table).
+- On `CONNECT`, the proxy validates `Proxy-Authorization` (client token), an active `client_grants` row **for the connecting process fingerprint**, and OS-verified peer PID via TCP connection-table lookup (Windows `GetExtendedTcpTable`, macOS `libproc` / `PROC_PIDFDSOCKETINFO`, Linux `/proc/net/tcp` + `/proc/*/fd`). Unix-domain credential options (`LOCAL_PEERPID` / `SO_PEERCRED`) apply to IPC sockets only, not TCP.
 - MITM TLS uses a local Argus CA; leaf certs are issued per destination host.
 - Header and UTF-8 body rewrite: placeholder substrings are replaced with real secrets before forwarding upstream.
 - Audit events: `PROXY_REQUEST`, `PROXY_HOST_DENIED`, `PROXY_GRANT_DENIED`.

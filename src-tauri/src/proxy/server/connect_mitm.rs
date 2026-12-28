@@ -24,6 +24,7 @@ use crate::proxy::auth::{authenticate_proxy_headers, verify_grant};
 use crate::proxy::ca::{self, upstream_root_store};
 use crate::proxy::peer_tcp::peer_pid_from_stream;
 use crate::proxy::rewrite::{rewrite_body, rewrite_headers};
+use argus_protocol::capture_log;
 
 use super::{with_db, BucketProxyContext, MitmAuditMeta};
 
@@ -120,7 +121,16 @@ pub(super) async fn handle_connect(
 
     let header_pairs = parse_header_pairs(lines);
     let started = Instant::now();
-    let pid = peer_pid_from_stream(&stream).ok();
+    let pid = match peer_pid_from_stream(&stream) {
+        Ok(p) => Some(p),
+        Err(e) => {
+            capture_log::log(
+                "proxy",
+                format!("CONNECT peer pid resolve failed host={host}: {e}"),
+            );
+            None
+        }
+    };
 
     let gate = with_db(&ctx, |conn, vk| {
         let auth = authenticate_proxy_headers(conn, &header_pairs)?;
@@ -131,7 +141,19 @@ pub(super) async fn handle_connect(
             let _ = audit::proxy_host_denied(conn, &ctx.bucket_id, &host, pid.unwrap_or(0));
             return Ok((false, false, vec![]));
         }
-        let peer = pid.and_then(|p| VerifiedClient::from_pid(p, None).ok());
+        let peer = match pid {
+            Some(p) => match VerifiedClient::from_pid(p, None) {
+                Ok(v) => Some(v),
+                Err(e) => {
+                    capture_log::log(
+                        "proxy",
+                        format!("CONNECT VerifiedClient::from_pid({p}) failed host={host}: {e}"),
+                    );
+                    None
+                }
+            },
+            None => None,
+        };
         let grant_ok = verify_grant(conn, &auth, peer.as_ref())?;
         if !grant_ok {
             let _ = audit::proxy_grant_denied(conn, &ctx.bucket_id, pid.unwrap_or(0));
@@ -144,6 +166,13 @@ pub(super) async fn handle_connect(
     let (host_allowed, grant_ok, entries) = match gate {
         Ok(v) => v,
         Err(()) => {
+            capture_log::log(
+                "proxy",
+                format!(
+                    "CONNECT auth failed host={host} peer_pid={}",
+                    pid.map(|p| p.to_string()).unwrap_or_else(|| "none".into())
+                ),
+            );
             stream
                 .write_all(b"HTTP/1.1 407 Proxy Authentication Required\r\n\r\n")
                 .await?;
@@ -158,6 +187,13 @@ pub(super) async fn handle_connect(
         return Ok(());
     }
     if !grant_ok {
+        capture_log::log(
+            "proxy",
+            format!(
+                "CONNECT grant denied host={host} peer_pid={}",
+                pid.map(|p| p.to_string()).unwrap_or_else(|| "none".into())
+            ),
+        );
         stream
             .write_all(b"HTTP/1.1 407 Proxy Authentication Required\r\n\r\n")
             .await?;

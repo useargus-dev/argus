@@ -21,7 +21,7 @@ See [TN3134](https://developer.apple.com/documentation/technotes/tn3134-network-
 Create **Developer ID** profiles named:
 
 - `Argus Redirector`
-- `Argus Redirector Network Extension`
+- `Argus Redirector Network` (bundle `com.useargus.dev.redirector.network-extension`)
 
 ## CI secrets
 

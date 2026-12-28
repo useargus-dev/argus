@@ -15,7 +15,7 @@
 # Apple Developer portal:
 #   App IDs: com.useargus.dev.redirector (+ System Extension + Network Extension)
 #            com.useargus.dev.redirector.network-extension (Network Extension)
-#   Profiles (Developer ID): "Argus Redirector", "Argus Redirector Network Extension"
+#   Profiles (Developer ID): "Argus Redirector", "Argus Redirector Network"
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
@@ -42,16 +42,20 @@ require_env APPLE_APP_PASSWORD
 require_env APPLE_PROVISIONING_PROFILE_REDIRECTOR_APP
 require_env APPLE_PROVISIONING_PROFILE_REDIRECTOR_EXT
 
-# Inject team ID into ExportOptions + project
-sed -i.bak "s/APPLE_TEAM_ID_PLACEHOLDER/${APPLE_TEAM_ID}/g" ExportOptions.plist
-sed -i.bak "s/APPLE_TEAM_ID_PLACEHOLDER/${APPLE_TEAM_ID}/g" macos-redirector.xcodeproj/project.pbxproj
-rm -f ExportOptions.plist.bak macos-redirector.xcodeproj/project.pbxproj.bak
-
-# Install provisioning profiles
+# Install provisioning profiles under their UUIDs (required for xcodebuild lookup)
 PROFILES_DIR="${HOME}/Library/MobileDevice/Provisioning Profiles"
 mkdir -p "$PROFILES_DIR"
-echo -n "$APPLE_PROVISIONING_PROFILE_REDIRECTOR_APP" | base64 --decode > "${PROFILES_DIR}/argus-redirector-app.provisionprofile"
-echo -n "$APPLE_PROVISIONING_PROFILE_REDIRECTOR_EXT" | base64 --decode > "${PROFILES_DIR}/argus-redirector-ext.provisionprofile"
+install_profile() {
+  local b64="$1"
+  local tmp uuid
+  tmp="$(mktemp)"
+  echo -n "$b64" | base64 --decode > "$tmp"
+  uuid="$(security cms -D -i "$tmp" | plutil -extract UUID raw -o - -)"
+  mv "$tmp" "${PROFILES_DIR}/${uuid}.provisionprofile"
+  echo "Installed provisioning profile ${uuid}"
+}
+install_profile "$APPLE_PROVISIONING_PROFILE_REDIRECTOR_APP"
+install_profile "$APPLE_PROVISIONING_PROFILE_REDIRECTOR_EXT"
 
 # Keychain: use existing default if cert already imported (release.yml), else import
 KEYCHAIN_PATH="${RUNNER_TEMP:-/tmp}/argus-redirector-signing.keychain-db"
@@ -77,17 +81,40 @@ fi
 rm -rf "$BUILD_DIR" "$DIST_DIR"
 mkdir -p "$BUILD_DIR" "$DIST_DIR"
 
+# Keep tracked Xcode sources team-agnostic: inject team into a temp export
+# plist and temporarily into the pbxproj (restored on exit). Do NOT pass
+# DEVELOPMENT_TEAM[sdk=macosx*] on the xcodebuild argv — brackets are misparsed
+# into team id "macosx*]=…".
+EXPORT_OPTIONS="${BUILD_DIR}/ExportOptions.plist"
+sed "s/APPLE_TEAM_ID_PLACEHOLDER/${APPLE_TEAM_ID}/g" ExportOptions.plist > "$EXPORT_OPTIONS"
+
+PBXPROJ="macos-redirector.xcodeproj/project.pbxproj"
+PBXPROJ_BAK="$(mktemp)"
+cp "$PBXPROJ" "$PBXPROJ_BAK"
+restore_pbxproj() {
+  if [[ -f "$PBXPROJ_BAK" ]]; then
+    cp "$PBXPROJ_BAK" "$PBXPROJ"
+    rm -f "$PBXPROJ_BAK"
+  fi
+}
+trap restore_pbxproj EXIT
+sed -i.bak "s/APPLE_TEAM_ID_PLACEHOLDER/${APPLE_TEAM_ID}/g" "$PBXPROJ"
+rm -f "${PBXPROJ}.bak"
+
 xcodebuild \
   -scheme macos-redirector \
   -archivePath "${BUILD_DIR}/macos-redirector.xcarchive" \
-  "${XCODE_EXTRA[@]}" \
+  ${XCODE_EXTRA[@]+"${XCODE_EXTRA[@]}"} \
   archive
 
 xcodebuild \
   -exportArchive \
   -archivePath "${BUILD_DIR}/macos-redirector.xcarchive" \
-  -exportOptionsPlist ./ExportOptions.plist \
+  -exportOptionsPlist "$EXPORT_OPTIONS" \
   -exportPath "$BUILD_DIR"
+
+restore_pbxproj
+trap - EXIT
 
 APP_PATH="${BUILD_DIR}/${APP_NAME}.app"
 if [[ ! -d "$APP_PATH" ]]; then
@@ -103,7 +130,7 @@ if [[ -n "$KEYCHAIN_PATH" ]]; then
 fi
 
 xcrun notarytool store-credentials "AC_PASSWORD" \
-  "${NOTARY_KEYCHAIN_ARGS[@]}" \
+  ${NOTARY_KEYCHAIN_ARGS[@]+"${NOTARY_KEYCHAIN_ARGS[@]}"} \
   --apple-id "$APPLE_ID" \
   --team-id "$APPLE_TEAM_ID" \
   --password "$APPLE_APP_PASSWORD"
@@ -112,7 +139,7 @@ ZIP_PATH="${BUILD_DIR}/${APP_NAME}.zip"
 ditto -c -k --keepParent "$APP_PATH" "$ZIP_PATH"
 
 xcrun notarytool submit "$ZIP_PATH" \
-  "${NOTARY_KEYCHAIN_ARGS[@]}" \
+  ${NOTARY_KEYCHAIN_ARGS[@]+"${NOTARY_KEYCHAIN_ARGS[@]}"} \
   --keychain-profile "AC_PASSWORD" \
   --wait
 

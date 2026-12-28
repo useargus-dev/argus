@@ -1,5 +1,4 @@
 xcuserdata/
-build/build/
+build/
 dist/
 *.xcuserstate
-xcuserdata/
